@@ -1,60 +1,140 @@
 # JYImageProcess — ComfyUI 自定义节点集合
 
-本节点组包含以下节点：
+本仓库包含以下 ComfyUI 节点（分类：`JYImageProcess/图像` 与 `image`）：
+
+| 节点 | 注册 ID | 分类 |
+|---|---|---|
+| JY 文件夹图片加载器 | `JYLoadImagesFromFolder` | `JYImageProcess/图像` |
+| JY 视频取帧参考 | `JYVideoFrames` | `JYImageProcess/图像` |
+| JY 扩图板 | `JYOutpaintPad` | `JYImageProcess/图像` |
+| 图像保存 JPG | `ImageSaveJPG` | `image` |
+
+---
 
 ## 1. JY 文件夹图片加载器（JYLoadImagesFromFolder）
 
-从指定文件夹一次性加载所有图片到内存，作为 IMAGE batch 逐张输入工作流。
+鼠标选择文件夹（或手动输入绝对路径），循环加载文件夹内所有图片，以 **IMAGE batch** 方式一次性输出。
 
-### 功能特点
-
-- **选择文件夹加载**：在节点中输入文件夹绝对路径，读取整个文件夹里的所有图片（支持 `.png/.jpg/.jpeg/.webp/.bmp/.gif/.tiff/.tif`）。
-- **显示图片数量**：节点输出 `count`（已加载图片总数），可在工作流中查看或连接到其他节点。
-- **预览当前图片**：通过 `preview_index` 指定当前预览第几张图片，节点右侧会显示预览图。
-- **进度提示**：输出 `progress`（如「第 3 张 / 共 10 张」）和 `remaining`（如「还剩余 7 张」），方便了解当前处理进度。
-- **排除（删除）指定图片**：通过 `exclude_indices` 参数，可在加载时排除不要的图片，例如 `0,2,5` 或 `2-5`，不加载到内存中。
-- **一次性加载到内存**：所有图片在节点执行时一次性读入内存形成列表，随后逐张输入工作流。
-
-### 输入参数
+### 输入
 
 | 参数 | 类型 | 说明 |
 |---|---|---|
-| folder_path | STRING | 要加载图片的文件夹绝对路径 |
-| exclude_indices | STRING | 要排除（删除）的图片索引，逗号分隔，如 `0,2,5`；支持范围如 `2-5`。留空表示不排除 |
-| preview_index | INT | 当前预览第几张图片（从 0 开始），用于节点 UI 预览与进度提示 |
+| `folder_path` | STRING | 图片文件夹绝对路径。节点右侧提供「📁 选择文件夹」按钮辅助选择（浏览器安全限制下 `webkitdirectory` 只能拿到文件夹名，建议直接填写绝对路径） |
+| `include_subfolders` | BOOLEAN | 是否包含所选文件夹下所有子文件夹中的图片 |
 
 ### 输出
 
 | 输出 | 类型 | 说明 |
 |---|---|---|
-| images | IMAGE | 加载的图片 batch（B, H, W, C），逐张输入工作流 |
-| count | INT | 已加载图片总数（扣除排除后） |
-| current_index | INT | 当前预览图片的索引（从 0 开始） |
-| current_filename | STRING | 当前预览图片的文件名 |
-| progress | STRING | 进度提示，如「第 3 张 / 共 10 张」 |
-| remaining | STRING | 剩余数量提示，如「还剩余 7 张」 |
+| `images` | IMAGE | 图片 batch，形状 `(B, H, W, C)`，值域 0~1 |
 
-### 使用示例
+### 说明
 
-1. 将 `JY 文件夹图片加载器` 节点添加到工作流。
-2. 在 `folder_path` 填写图片文件夹的绝对路径，如 `/Users/jamesjiang/Pictures/my_images`。
-3. 如需排除某些图片，在 `exclude_indices` 填写索引，如 `0,3` 表示跳过第 1 张和第 4 张。
-4. 在 `preview_index` 填写要预览的图片索引，节点右侧会显示该图片预览，并提示「第 X 张 / 共 Y 张」「还剩余 Z 张」。
-5. 将 `images` 输出连接到后续工作流节点，逐张处理。
+- 支持扩展名：`.png / .jpg / .jpeg / .webp / .bmp / .gif / .tiff / .tif`
+- 图片尺寸不一致时，以文件夹内最大 `H×W` 为画布，小图**居中黑边填充**（原图内容不缩放、不变形），再安全 `np.stack` 成 batch，避免 `all input arrays must have the same shape` 报错
+- 文件夹内容变化时自动重新执行（`IS_CHANGED`），路径无效时给出明确提示（`VALIDATE_INPUTS`）
 
 ---
 
-## 2. 图像保存 JPG（日期文件夹）（ImageSaveJPG）
+## 2. JY 视频取帧参考（JYVideoFrames）
 
-原有保存节点，始终使用 ComfyUI 服务器自身配置的输出目录，默认保存为 JPG，支持按日期建立子文件夹。
+载入视频、在节点内预览并截取任意长度窗口内最多 10 帧，输出 `frame_1` ~ `frame_10` 作为图像编辑节点的参考图。
+
+### 输入
+
+| 参数 | 类型 | 说明 |
+|---|---|---|
+| `video` | COMBO | ComfyUI `input` 目录中的视频；节点内可直接预览、上传 |
+| `start_time` | FLOAT | 选取窗口起点（秒） |
+| `duration` | FLOAT | 窗口长度（秒），上限由视频时长决定 |
+| `timestamps` | STRING | 窗口内的相对时间点（秒，逗号分隔，最多 10 个）；抓帧后自动写入 |
+| `max_size` | INT（可选） | 输出帧长边像素上限；`0` = 保持原尺寸 |
+
+### 输出
+
+`frame_1` ~ `frame_10`（共 10 个 IMAGE）。未指定时间点时自动在窗口内均匀取 10 帧；解不出的位置补 64×64 黑图。
+
+### 节点内 UI
+
+- 视频预览 + 时间轴（高亮选取窗口）
+- 按钮：`上传视频` / `刷新列表` / `▶ 播放片段` / `＋ 抓取当前帧` / `清空`
+- 点击时间轴定位；**右键点击带数字的黄色圆点取消该帧**（自动按时间重新排序并重编号）
+- 也可 Shift+点击圆点删除；最多 10 帧
+
+### 视频兼容性
+
+- 取帧解码使用 **PyAV**（ComfyUI 自带 `av`），支持 H.264 / HEVC / VP9 等常见编码
+- 预览使用 `GET /jy/video_proxy`：H.264 等浏览器兼容格式直接播放；**HEVC/H.265 等不兼容编码会自动用 ffmpeg 转码为 H.264 预览**（长边 ≤1280，缓存于 temp 目录）
+- 视频列表接口 `GET /jy/video_list`，配合「刷新列表」按钮可刷新新拷入 input 目录的视频
+- `ffmpeg` 仅用于不兼容编码的预览转码；未安装时取帧仍可用，但 HEVC 视频无节点内预览
+
+---
+
+## 3. JY 扩图板（JYOutpaintPad）
+
+为扩图（outpainting）准备画布，支持三种填充方式，输出图像与 mask。迁移自「Z-Image-Turbo MLX 扩图板」。
+
+### 输入
+
+| 参数 | 类型 | 说明 |
+|---|---|---|
+| `image` | IMAGE | 源图 |
+| `target_width` | INT | >0 且 `target_height` 也 >0 时，输出固定为该尺寸（源图等比缩放居中） |
+| `target_height` | INT | 同上 |
+| `left` / `top` / `right` / `bottom` | INT | 四边扩展 margin（未指定固定尺寸时使用，结果向上取整到 32 的倍数） |
+| `mode` | COMBO | `smear`（拉伸边缘并模糊，推荐）/ `grey`（灰底）/ `mirror`（镜像） |
+| `blur` | INT | smear 模式的模糊半径 |
+| `feathering` | INT | mask 羽化半径 |
+
+### 输出
+
+| 输出 | 类型 | 说明 |
+|---|---|---|
+| `image` | IMAGE | 扩图后的画布 |
+| `mask` | MASK | 扩图区域 mask（原内容为黑，扩展区域为白，带羽化） |
+
+---
+
+## 4. 图像保存 JPG（ImageSaveJPG）
+
+保存为 JPG，可按日期自动建立子文件夹，输出目录跟随 ComfyUI 配置。
+
+| 参数 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `images` | IMAGE | — | 要保存的图像（可多张） |
+| `filename_prefix` | STRING | `qwen21` | 文件名前缀，最终为 `前缀_序号.jpg` |
+| `date_folder` | BOOLEAN | True | 保存在日期子文件夹中 |
+| `date_format` | STRING | `%Y-%m-%d` | 日期文件夹格式（strftime） |
+| `quality` | INT | 95 | JPEG 质量 1~100 |
+| `dpi` | INT | 300 | 写入的 DPI |
+| `optimize` | COMBO | `true` | 是否让 PIL 优化 JPEG |
+| `number_padding` | INT | 4 | 序号位数，4 → `qwen21_0001.jpg` |
+| `overwrite` | COMBO | `false` | `false` 自动递增序号；`true` 固定 `前缀.jpg` 覆盖 |
+| `embed_workflow` | COMBO | `true` | 是否把 prompt / 工作流写入 JPEG EXIF |
+
+输出 `images`（原样透传输入图像）。
+
+---
 
 ## 安装
 
-将整个 `JYImageProcess` 文件夹放入 ComfyUI 的 `custom_nodes` 目录，然后**重启 ComfyUI**。
+1. 将整个 `JYImageProcess` 文件夹放入 ComfyUI 的 `custom_nodes` 目录：
 
 ```
-ComfyUI/custom_nodes/JYImageProcess/__init__.py
+ComfyUI/custom_nodes/JYImageProcess/
+├── __init__.py
+├── web/
+│   ├── jy_folder_picker.js
+│   └── js/
+│       └── jy_video_frames.js
+└── README.md
 ```
 
-节点位于 `JYImageProcess/图像` 分类。
-# comfyui-JYImageProcess
+2. 重启 ComfyUI。
+
+## 依赖
+
+- ComfyUI（Python 3.10+）
+- `numpy`、`Pillow`、`torch`（ComfyUI 环境自带）
+- `PyAV`（`av`，视频取帧使用；ComfyUI 通常已自带）
+- `ffmpeg`（可选，仅用于 HEVC/H.265 等不兼容编码的视频预览转码）
