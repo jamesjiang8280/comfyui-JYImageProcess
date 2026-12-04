@@ -130,8 +130,26 @@ function setup(node) {
 
   function syncTimestamps() {
     tsWidget.value = markers.map((t) => Number(t.toFixed(2))).join(",");
+    syncOutputs();
     node.setDirtyCanvas?.(true, true);
     draw();
+  }
+
+  // 按抓取帧数动态调整 frame_1..frame_N 输出槽（最多 10；未抓取时按自动取 10 帧显示）
+  function syncOutputs() {
+    const n = markers.length > 0 ? Math.min(markers.length, MAX_FRAMES) : MAX_FRAMES;
+    const outs = node.outputs || [];
+    if (n > outs.length) {
+      for (let i = outs.length; i < n; i++) {
+        node.addOutput(`frame_${i + 1}`, "IMAGE");
+      }
+    } else if (n < outs.length) {
+      for (let i = outs.length - 1; i >= n; i--) {
+        try { node.disconnectOutput(i); } catch (e) { /* ignore */ }
+        try { node.removeOutput(i); } catch (e) { node.outputs.splice(i, 1); }
+      }
+    }
+    node.setDirtyCanvas?.(true, true);
   }
 
   function clampMarkers() {
@@ -278,6 +296,7 @@ function setup(node) {
   videoWidget.callback = () => load();
   tsWidget.callback = () => {
     markers = parseTimestamps(tsWidget.value);
+    syncOutputs();
     draw();
   };
 
@@ -435,12 +454,15 @@ function setup(node) {
   }
 
   node.__jyReloadVideo = load;
+  node.__jySyncOutputs = syncOutputs;
   node.__jyRefresh = () => {
     markers = parseTimestamps(tsWidget.value);
+    syncOutputs();
     draw();
   };
   requestAnimationFrame(draw);
   setTimeout(load, 0);
+  syncOutputs();
 }
 
 app.registerExtension({

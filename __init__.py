@@ -378,7 +378,8 @@ def _parse_timestamps(raw, duration):
         except ValueError:
             continue
         t = max(0.0, min(float(duration), t))
-        if t not in out:
+        # 与前端 parseTimestamps 一致：0.01s 内视为同一帧，保证输出数量与界面一致
+        if not any(abs(t - x) < 0.01 for x in out):
             out.append(t)
     return out[:VIDEO_MAX_FRAMES]
 
@@ -556,11 +557,8 @@ class JYVideoFrames:
             _say(f"警告：有 {len(missing)} 个时间点没有解出画面（超出视频时长或解码失败）")
 
         black = Image.new("RGB", (64, 64), (0, 0, 0))
-        tensors = []
-        for target in targets:
-            tensors.append(_pil_to_tensor(images.get(target, black)))
-        while len(tensors) < VIDEO_MAX_FRAMES:
-            tensors.append(_pil_to_tensor(black))
+        tensors = [_pil_to_tensor(images.get(target, black)) for target in targets]
+        # 只返回实际抓取的帧数（≤10），前端据此只显示对应数量的 frame_N 输出
         return tuple(tensors)
 
 
