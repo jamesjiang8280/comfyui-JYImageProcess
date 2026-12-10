@@ -28,10 +28,10 @@ function setup(node) {
   const box = document.createElement("div");
   box.style.cssText =
     "display:flex;flex-direction:column;gap:6px;padding:6px;background:#151515;" +
-    "border-radius:8px;box-sizing:border-box;";
+    "border-radius:0 0 8px 8px;box-sizing:border-box;width:100%;height:100%;min-height:0;";
 
   const header = document.createElement("div");
-  header.style.cssText = "display:flex;gap:6px;align-items:center;";
+  header.style.cssText = "display:flex;gap:6px;align-items:center;flex:0 0 auto;";
 
   const pathLabel = document.createElement("div");
   pathLabel.style.cssText =
@@ -45,12 +45,13 @@ function setup(node) {
 
   const grid = document.createElement("div");
   grid.style.cssText =
-    "display:grid;grid-template-columns:repeat(4,1fr);gap:4px;max-height:260px;" +
-    "overflow:auto;padding:0;background:transparent;";
+    "display:grid;grid-template-columns:repeat(4,1fr);gap:4px;flex:1 1 auto;min-height:0;" +
+    "overflow:auto;padding:0;background:transparent;align-content:start;";
 
   const status = document.createElement("div");
   status.style.cssText =
-    "font-size:10px;color:#9a9a9a;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+    "font-size:10px;color:#9a9a9a;line-height:1.35;white-space:nowrap;overflow:hidden;" +
+    "text-overflow:ellipsis;flex:0 0 auto;";
   status.textContent = "请选择文件夹";
 
   box.append(header, grid, status);
@@ -58,9 +59,9 @@ function setup(node) {
   node.addDOMWidget("image_picker", "jy_image_picker", box, {
     serialize: false,
     hideOnZoom: false,
-    getMinHeight: () => 360,
-    getMaxHeight: () => 420,
-    getHeight: () => 380,
+    margin: 0,
+    getMinHeight: () => 140,
+    getMaxHeight: () => 100000,
   });
 
   const width = Math.max(node.size?.[0] ?? 0, 460);
