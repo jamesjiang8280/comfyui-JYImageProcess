@@ -46,7 +46,7 @@ function setup(node) {
   const grid = document.createElement("div");
   grid.style.cssText =
     "display:grid;grid-template-columns:repeat(4,1fr);gap:4px;max-height:260px;" +
-    "overflow:auto;padding:4px;background:#111;border-radius:6px;min-height:96px;";
+    "overflow:auto;padding:0;background:transparent;";
 
   const status = document.createElement("div");
   status.style.cssText =
@@ -260,7 +260,32 @@ function setup(node) {
     nav(currentFolder || "");
   }
 
-  btnFolder.onclick = openBrowser;
+  btnFolder.onclick = async () => {
+    btnFolder.disabled = true;
+    btnFolder.textContent = "选择中…";
+    let native = null;
+    try {
+      const resp = await fetch("/jy/choose_folder");
+      if (resp.ok) native = await resp.json().catch(() => null);
+    } catch (err) {
+      native = null;
+    }
+    btnFolder.disabled = false;
+    btnFolder.textContent = "📁 选择文件夹";
+    if (native?.path) {
+      setFolder(native.path);
+      return;
+    }
+    if (native?.cancelled) return;
+    // 系统对话框不可用时回退到内置目录浏览
+    openBrowser();
+  };
+
+  // 手动输入路径后自动扫描
+  if (folderWidget.inputEl) {
+    folderWidget.inputEl.addEventListener("change", () => loadImages());
+  }
+
   imageWidget?.addEventListener?.("change", () => highlight(imageWidget.value));
 
   // 原生下拉框变化时同步高亮

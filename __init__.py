@@ -36,6 +36,7 @@ import os
 import re
 import json
 import time
+import sys
 import asyncio
 import hashlib
 import shutil
@@ -97,6 +98,37 @@ def _make_thumb_bytes(path, size):
         im.thumbnail((size, size), Image.LANCZOS)
         im.save(out, format="JPEG", quality=88)
     return out.read_bytes()
+
+
+def _pick_folder_dialog():
+    """打开系统原生文件夹选择框（Finder / 资源管理器），返回绝对路径；取消或失败返回 None。"""
+    if sys.platform == "darwin":
+        script = 'POSIX path of (choose folder with prompt "选择图片文件夹")'
+        try:
+            proc = subprocess.run(["osascript", "-e", script], capture_output=True, timeout=600)
+        except Exception:
+            return None
+        if proc.returncode != 0:
+            return None
+        return proc.stdout.decode("utf-8", "ignore").strip() or None
+
+    if sys.platform == "win32":
+        ps = (
+            "Add-Type -AssemblyName System.Windows.Forms;"
+            "$d=New-Object System.Windows.Forms.FolderBrowserDialog;"
+            "if($d.ShowDialog() -eq 'OK'){[Console]::Write($d.SelectedPath)}"
+        )
+        try:
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=600
+            )
+        except Exception:
+            return None
+        if proc.returncode != 0:
+            return None
+        return proc.stdout.decode("utf-8", "ignore").strip() or None
+
+    return None
 
 
 def _tensor_to_pil(image: torch.Tensor) -> Image.Image:
@@ -1075,6 +1107,16 @@ if _PROMPT_SERVER is not None:
             "parent": parent if parent != path else None,
             "dirs": dirs,
         })
+
+    @_PROMPT_SERVER.routes.get("/jy/choose_folder")
+    async def _jy_choose_folder(request):
+        """弹出系统原生文件夹选择框，返回所选绝对路径。"""
+        from aiohttp import web
+
+        path = await asyncio.to_thread(_pick_folder_dialog)
+        if not path:
+            return web.json_response({"cancelled": True})
+        return web.json_response({"path": path})
 
     @_PROMPT_SERVER.routes.get("/jy/list_images")
     async def _jy_list_images(request):
