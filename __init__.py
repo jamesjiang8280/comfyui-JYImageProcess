@@ -131,6 +131,49 @@ def _pick_folder_dialog():
     return None
 
 
+def _folder_tree(root, max_depth=4, max_dirs=500):
+    """返回 root 及其子文件夹的树状结构（每层统计图片数量）。"""
+    root = os.path.abspath(root)
+    budget = [max_dirs]
+
+    def walk(path, depth):
+        node = {
+            "name": os.path.basename(path.rstrip(os.sep)) or path,
+            "path": path,
+            "images": 0,
+            "children": [],
+        }
+        try:
+            with os.scandir(path) as it:
+                entries = list(it)
+        except OSError:
+            return node
+
+        for entry in entries:
+            try:
+                if entry.is_file() and os.path.splitext(entry.name)[1].lower() in _IMAGE_EXTENSIONS:
+                    node["images"] += 1
+            except OSError:
+                continue
+
+        if depth >= max_depth:
+            return node
+
+        for entry in sorted(entries, key=lambda e: e.name.lower()):
+            try:
+                if not entry.is_dir() or entry.name.startswith("."):
+                    continue
+            except OSError:
+                continue
+            if budget[0] <= 0:
+                break
+            budget[0] -= 1
+            node["children"].append(walk(entry.path, depth + 1))
+        return node
+
+    return walk(root, 0)
+
+
 def _tensor_to_pil(image: torch.Tensor) -> Image.Image:
     """ComfyUI IMAGE tensor (B, H, W, C) -> PIL.Image（取第一张）。"""
     arr = image.detach().cpu().numpy()
@@ -1117,6 +1160,17 @@ if _PROMPT_SERVER is not None:
         if not path:
             return web.json_response({"cancelled": True})
         return web.json_response({"path": path})
+
+    @_PROMPT_SERVER.routes.get("/jy/folder_tree")
+    async def _jy_folder_tree(request):
+        """返回所选文件夹及其子文件夹结构（含每层图片数量）。"""
+        from aiohttp import web
+
+        folder = (request.query.get("folder") or "").strip()
+        if not folder or not os.path.isdir(folder):
+            return web.json_response({"error": "文件夹不存在"}, status=400)
+        tree = await asyncio.to_thread(_folder_tree, folder)
+        return web.json_response({"root": tree})
 
     @_PROMPT_SERVER.routes.get("/jy/list_images")
     async def _jy_list_images(request):

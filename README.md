@@ -31,6 +31,7 @@
 
 ### 说明
 
+- 节点内提供「📁 选择文件夹」按钮（调用系统原生文件夹对话框），也可手动输入路径；选择后节点内显示该文件夹及子文件夹的**结构树**（每层图片数量，不显示图片）
 - 支持扩展名：`.png / .jpg / .jpeg / .webp / .bmp / .gif / .tiff / .tif`
 - 图片尺寸不一致时，以文件夹内最大 `H×W` 为画布，小图**居中黑边填充**（原图内容不缩放、不变形），再安全 `np.stack` 成 batch，避免 `all input arrays must have the same shape` 报错
 - 文件夹内容变化时自动重新执行（`IS_CHANGED`），路径无效时给出明确提示（`VALIDATE_INPUTS`）
