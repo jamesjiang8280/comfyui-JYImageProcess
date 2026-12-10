@@ -5,6 +5,7 @@
 | 节点 | 注册 ID | 分类 |
 |---|---|---|
 | JY 文件夹图片加载器 | `JYLoadImagesFromFolder` | `JYImageProcess/图像` |
+| JY 图片加载器（文件夹） | `JYLoadImageFromFolder` | `JYImageProcess/图像` |
 | JY 视频取帧参考 | `JYVideoFrames` | `JYImageProcess/图像` |
 | JY 扩图板 | `JYOutpaintPad` | `JYImageProcess/图像` |
 | 图像保存 JPG | `ImageSaveJPG` | `image` |
@@ -36,7 +37,35 @@
 
 ---
 
-## 2. JY 视频取帧参考（JYVideoFrames）
+## 2. JY 图片加载器（文件夹）（JYLoadImageFromFolder）
+
+不依赖 ComfyUI 的 `input` 目录：点击节点内「📁 选择文件夹」浏览服务器本地目录，选定后自动扫描该目录中的图片，显示缩略图与文件名，点选即可直接加载原文件（**不会复制到 `input` 目录**）。
+
+### 输入
+
+| 参数 | 类型 | 说明 |
+|---|---|---|
+| `folder_path` | STRING | 图片所在文件夹绝对路径（由节点内目录浏览弹窗写入） |
+| `image` | COMBO | 所选文件夹中的图片文件名（点击缩略图或下拉框选择） |
+
+### 输出
+
+| 输出 | 类型 | 说明 |
+|---|---|---|
+| `IMAGE` | IMAGE | 图片张量 `(1, H, W, 3)`，值域 0~1 |
+| `MASK` | MASK | 透明通道 mask（`1 - alpha`，不透明为 0）；无 Alpha 时为全 0 |
+| `filename` | STRING | 图片文件名 |
+
+### 说明
+
+- **只扫描图片文件**（`.png / .jpg / .jpeg / .webp / .bmp / .gif / .tiff / .tif`），其他格式文件与子文件夹均被忽略
+- 文件路径在加载边界做校验：仅允许所选文件夹的直接子文件，拒绝子目录与路径穿越
+- 缩略图通过 `GET /jy/image_thumb` 生成并缓存（EXIF 方向已校正）；目录浏览使用 `GET /jy/browse`，图片列表使用 `GET /jy/list_images`
+- 图片修改时间变化时自动重新执行（`IS_CHANGED`）
+
+---
+
+## 3. JY 视频取帧参考（JYVideoFrames）
 
 载入视频、在节点内预览并截取任意长度窗口内最多 10 帧，输出 `frame_1` ~ `frame_10` 作为图像编辑节点的参考图。
 
@@ -71,7 +100,7 @@
 
 ---
 
-## 3. JY 扩图板（JYOutpaintPad）
+## 4. JY 扩图板（JYOutpaintPad）
 
 为扩图（outpainting）准备画布，支持三种填充方式，输出图像与 mask。迁移自「Z-Image-Turbo MLX 扩图板」。
 
@@ -96,7 +125,7 @@
 
 ---
 
-## 4. 图像保存 JPG（ImageSaveJPG）
+## 5. 图像保存 JPG（ImageSaveJPG）
 
 保存为 JPG，可按日期自动建立子文件夹，输出目录跟随 ComfyUI 配置。
 
@@ -127,7 +156,8 @@ ComfyUI/custom_nodes/JYImageProcess/
 ├── web/
 │   ├── jy_folder_picker.js
 │   └── js/
-│       └── jy_video_frames.js
+│       ├── jy_video_frames.js
+│       └── jy_image_loader.js
 └── README.md
 ```
 

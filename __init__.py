@@ -10,16 +10,21 @@ ComfyUI 自定义节点集合，包含：
    - 支持是否包含子文件夹
    - 以 IMAGE batch 方式输出，尺寸不一致时用最大画布居中黑边填充（原图不缩放、不变形）
 
-2. JY 视频取帧参考（JYVideoFrames）
+2. JY 图片加载器（文件夹）（JYLoadImageFromFolder）
+   - 通过节点内「选择文件夹」浏览服务器目录
+   - 扫描所选文件夹中的图片（仅图片格式，不含子目录），显示缩略图与文件名
+   - 点选图片后直接加载原文件，不复制到 input 目录
+
+3. JY 视频取帧参考（JYVideoFrames）
    - 载入视频、预览并截取任意长度窗口内最多 10 帧，输出 frame_1~frame_10
    - 迁移自「Qwen-Image-2.1 MLX 视频取帧参考」
 
-3. JY 扩图板（JYOutpaintPad）
+4. JY 扩图板（JYOutpaintPad）
    - 为扩图（outpainting）准备画布，支持 smear / grey / mirror 三种填充
    - 可按目标尺寸或四边 margin 扩图，输出 IMAGE 与 MASK
    - 迁移自「Z-Image-Turbo MLX 扩图板」
 
-4. Image Save JPG (with date folder)（ImageSaveJPG）
+5. Image Save JPG (with date folder)（ImageSaveJPG）
    - 始终使用 ComfyUI 服务器自身配置的输出目录
    - 默认保存为 JPG，可配置质量 / DPI / 优化
    - 支持按日期自动建立子文件夹
@@ -40,7 +45,7 @@ from urllib.parse import urlencode
 
 import numpy as np
 import torch
-from PIL import Image, ImageFilter
+from PIL import Image, ImageFilter, ImageOps
 
 import folder_paths
 
@@ -57,6 +62,41 @@ def _load_image_rgb(file_path):
     img = Image.open(file_path).convert("RGB")
     arr = np.array(img).astype(np.float32) / 255.0
     return arr
+
+
+def _resolve_image_file(folder, name):
+    """校验并返回 folder 目录下 name 对应的图片绝对路径。
+
+    只允许所选文件夹的直接子文件，拒绝子目录与路径穿越。
+    """
+    folder = os.path.abspath(folder)
+    if not name or os.path.basename(name) != name:
+        raise RuntimeError("无效的图片文件名")
+    path = os.path.abspath(os.path.join(folder, name))
+    if os.path.dirname(path) != folder:
+        raise RuntimeError("图片必须位于所选文件夹中")
+    if os.path.splitext(name)[1].lower() not in _IMAGE_EXTENSIONS:
+        raise RuntimeError("不是支持的图片格式")
+    return path
+
+
+def _make_thumb_bytes(path, size):
+    """生成（并缓存）JPEG 缩略图字节。"""
+    st = os.stat(path)
+    key = hashlib.md5(
+        f"{path}|{st.st_mtime_ns}|{st.st_size}|{size}".encode("utf-8")
+    ).hexdigest()[:16]
+    temp_dir = Path(folder_paths.get_temp_directory()) / "jy_image_thumbs"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    out = temp_dir / f"{key}.jpg"
+    if out.is_file() and out.stat().st_size > 0:
+        return out.read_bytes()
+    with Image.open(path) as im:
+        im = ImageOps.exif_transpose(im)
+        im = im.convert("RGB")
+        im.thumbnail((size, size), Image.LANCZOS)
+        im.save(out, format="JPEG", quality=88)
+    return out.read_bytes()
 
 
 def _tensor_to_pil(image: torch.Tensor) -> Image.Image:
@@ -479,6 +519,80 @@ def _decode_frames(path, targets, max_size):
             )
         images[target] = image
     return images
+
+
+# ============================================================================
+# 节点：JYLoadImageFromFolder — 从任意文件夹选择单张图片
+# ============================================================================
+
+class JYLoadImageFromFolder:
+    """从用户选择的文件夹中挑选单张图片直接加载（不复制到 input 目录）。"""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "folder_path": ("STRING", {
+                    "default": "",
+                    "tooltip": "图片所在文件夹；点击节点内的「选择文件夹」按钮浏览选择",
+                }),
+                "image": ([""], {
+                    "tooltip": "选择文件夹后，从节点缩略图中点选图片",
+                }),
+            },
+            "hidden": {
+                "prompt": "PROMPT",
+                "extra_pnginfo": "EXTRA_PNGINFO",
+            },
+        }
+
+    RETURN_TYPES = ("IMAGE", "MASK", "STRING")
+    RETURN_NAMES = ("IMAGE", "MASK", "filename")
+    FUNCTION = "load"
+    CATEGORY = "JYImageProcess/图像"
+    DESCRIPTION = "从所选文件夹直接加载单张图片（缩略图选择，不复制到 input 目录）"
+
+    def load(self, folder_path, image, prompt=None, extra_pnginfo=None):
+        folder = (folder_path or "").strip()
+        if not folder or not os.path.isdir(folder):
+            raise RuntimeError("[JYLoadImageFromFolder] 请选择一个有效的图片文件夹。")
+        name = (image or "").strip()
+        if not name:
+            raise RuntimeError("[JYLoadImageFromFolder] 请先在节点缩略图中选择一张图片。")
+
+        path = _resolve_image_file(folder, name)
+        if not os.path.isfile(path):
+            raise RuntimeError(f"[JYLoadImageFromFolder] 图片不存在：{path}")
+
+        img = Image.open(path)
+        img = ImageOps.exif_transpose(img)
+        if "A" in img.getbands():
+            alpha = np.array(img.getchannel("A")).astype(np.float32) / 255.0
+            mask = 1.0 - torch.from_numpy(alpha)
+        else:
+            mask = torch.zeros((img.height, img.width), dtype=torch.float32)
+
+        return (_pil_to_tensor(img.convert("RGB")), mask, name)
+
+    @classmethod
+    def IS_CHANGED(cls, folder_path, image):
+        try:
+            path = _resolve_image_file((folder_path or "").strip(), (image or "").strip())
+            return float(os.stat(path).st_mtime_ns)
+        except Exception:
+            return float("NaN")
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, folder_path, image):
+        folder = (folder_path or "").strip()
+        if not folder or not os.path.isdir(folder):
+            return "请选择一个有效的图片文件夹。"
+        name = (image or "").strip()
+        if not name:
+            return "请先在节点缩略图中选择图片。"
+        if not os.path.isfile(_resolve_image_file(folder, name)):
+            return f"图片不存在：{name}"
+        return True
 
 
 # ============================================================================
@@ -938,12 +1052,100 @@ if _PROMPT_SERVER is not None:
         return web.json_response({"videos": [v for v in _video_options() if v]})
 
 
+    @_PROMPT_SERVER.routes.get("/jy/browse")
+    async def _jy_browse(request):
+        """浏览服务器本地目录，供前端选择图片文件夹。"""
+        from aiohttp import web
+
+        path = (request.query.get("path") or "").strip() or os.path.expanduser("~")
+        path = os.path.abspath(path)
+        if not os.path.isdir(path):
+            path = os.path.expanduser("~")
+        dirs = []
+        try:
+            for name in sorted(os.listdir(path), key=str.lower):
+                full = os.path.join(path, name)
+                if os.path.isdir(full) and not name.startswith("."):
+                    dirs.append(name)
+        except OSError:
+            pass
+        parent = os.path.dirname(path)
+        return web.json_response({
+            "path": path,
+            "parent": parent if parent != path else None,
+            "dirs": dirs,
+        })
+
+    @_PROMPT_SERVER.routes.get("/jy/list_images")
+    async def _jy_list_images(request):
+        """列出所选文件夹中的图片（仅图片文件，不含子目录）。"""
+        from aiohttp import web
+
+        folder = (request.query.get("folder") or "").strip()
+        if not folder or not os.path.isdir(folder):
+            return web.json_response({"error": "文件夹不存在", "images": []}, status=400)
+
+        images = []
+        try:
+            for name in sorted(os.listdir(folder), key=str.lower):
+                full = os.path.join(folder, name)
+                if not os.path.isfile(full):
+                    continue
+                if os.path.splitext(name)[1].lower() not in _IMAGE_EXTENSIONS:
+                    continue
+                try:
+                    with Image.open(full) as im:
+                        width, height = im.size
+                except Exception:
+                    continue
+                images.append({
+                    "name": name,
+                    "width": width,
+                    "height": height,
+                    "thumb": "/jy/image_thumb?" + urlencode({
+                        "folder": folder, "name": name, "size": 256,
+                    }),
+                })
+        except OSError as exc:
+            return web.json_response({"error": str(exc), "images": []}, status=500)
+
+        return web.json_response({"folder": folder, "images": images})
+
+    @_PROMPT_SERVER.routes.get("/jy/image_thumb")
+    async def _jy_image_thumb(request):
+        """返回指定图片的 JPEG 缩略图（用于节点内预览）。"""
+        from aiohttp import web
+
+        folder = (request.query.get("folder") or "").strip()
+        name = (request.query.get("name") or "").strip()
+        try:
+            size = int(request.query.get("size") or 256)
+        except ValueError:
+            size = 256
+        size = max(64, min(size, 1024))
+
+        try:
+            path = _resolve_image_file(folder, name)
+            if not os.path.isfile(path):
+                raise RuntimeError("图片不存在")
+            data = await asyncio.to_thread(_make_thumb_bytes, path, size)
+        except Exception as exc:
+            return web.json_response({"error": str(exc)}, status=404)
+
+        return web.Response(
+            body=data,
+            content_type="image/jpeg",
+            headers={"Cache-Control": "max-age=3600"},
+        )
+
+
 # ============================================================================
 # 节点注册
 # ============================================================================
 
 NODE_CLASS_MAPPINGS = {
     "JYLoadImagesFromFolder": JYLoadImagesFromFolder,
+    "JYLoadImageFromFolder": JYLoadImageFromFolder,
     "JYVideoFrames": JYVideoFrames,
     "JYOutpaintPad": JYOutpaintPad,
     "ImageSaveJPG": ImageSaveJPG,
@@ -951,6 +1153,7 @@ NODE_CLASS_MAPPINGS = {
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "JYLoadImagesFromFolder": "JY 文件夹图片加载器",
+    "JYLoadImageFromFolder": "JY 图片加载器（文件夹）",
     "JYVideoFrames": "JY 视频取帧参考",
     "JYOutpaintPad": "JY 扩图板",
     "ImageSaveJPG": "图像保存 JPG",
