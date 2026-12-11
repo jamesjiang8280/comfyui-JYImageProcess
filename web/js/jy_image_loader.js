@@ -1,14 +1,15 @@
-// Image picker for "JY 图片加载器（文件夹）" (JYLoadImageFromFolder).
+// Image picker for "JY 文件夹图片加载器" (JYLoadImageFromFolder).
 //
-// Adds an in-node folder browser + thumbnail grid on top of the Python node:
-//   - pick any server-side folder (not limited to ComfyUI's input dir),
+// Folder browser + thumbnail grid with multi-select:
+//   - pick any server-side folder (native dialog with built-in browser fallback),
 //   - only image files in that folder are listed (subfolders and other files ignored),
-//   - click a thumbnail to select the image; the file is loaded in place.
+//   - click thumbnails to toggle selection; each selected image adds one image_N output.
 
 const { app } = window.comfyAPI.app;
 
 const NODE_NAME = "JYLoadImageFromFolder";
-const NODE_DISPLAY = "JY 图片加载器（文件夹）";
+const NODE_DISPLAY = "JY 文件夹图片加载器";
+const MAX_IMAGES = 20;
 
 const findWidget = (node, name) => node.widgets?.find((w) => w.name === name);
 
@@ -22,8 +23,14 @@ function styleButton(btn) {
 
 function setup(node) {
   const folderWidget = findWidget(node, "folder_path");
-  const imageWidget = findWidget(node, "image");
+  const imagesWidget = findWidget(node, "images");
   if (!folderWidget) return;
+
+  // images 只是持久化选中列表，界面上隐藏
+  if (imagesWidget) {
+    imagesWidget.hidden = true;
+    imagesWidget.computeSize = () => [0, -4];
+  }
 
   const box = document.createElement("div");
   box.style.cssText =
@@ -43,6 +50,22 @@ function setup(node) {
   styleButton(btnFolder);
   header.append(pathLabel, btnFolder);
 
+  const tools = document.createElement("div");
+  tools.style.cssText = "display:flex;gap:6px;align-items:center;flex:0 0 auto;";
+
+  const countLabel = document.createElement("div");
+  countLabel.style.cssText =
+    "flex:1;font-size:10px;color:#9a9a9a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+  countLabel.textContent = "未选择图片";
+
+  const btnAll = document.createElement("button");
+  btnAll.textContent = "全选";
+  styleButton(btnAll);
+  const btnClear = document.createElement("button");
+  btnClear.textContent = "清空";
+  styleButton(btnClear);
+  tools.append(countLabel, btnAll, btnClear);
+
   const grid = document.createElement("div");
   grid.style.cssText =
     "display:grid;grid-template-columns:repeat(4,1fr);gap:4px;flex:1 1 auto;min-height:0;" +
@@ -54,39 +77,86 @@ function setup(node) {
     "text-overflow:ellipsis;flex:0 0 auto;";
   status.textContent = "请选择文件夹";
 
-  box.append(header, grid, status);
+  box.append(header, tools, grid, status);
 
   node.addDOMWidget("image_picker", "jy_image_picker", box, {
     serialize: false,
     hideOnZoom: false,
     margin: 0,
-    getMinHeight: () => 140,
+    getMinHeight: () => 170,
     getMaxHeight: () => 100000,
   });
 
   const width = Math.max(node.size?.[0] ?? 0, 460);
-  const height = Math.max(node.size?.[1] ?? 0, 620);
+  const height = Math.max(node.size?.[1] ?? 0, 660);
   node.setSize([width, height]);
 
   let currentFolder = "";
-  let currentImage = "";
-
-  function highlight(name) {
-    for (const cell of grid.children) {
-      if (!cell.dataset || !cell.dataset.name) continue;
-      cell.style.borderColor = cell.dataset.name === name ? "#ffb347" : "transparent";
-    }
+  let currentItems = [];
+  let selected = [];
+  try {
+    const saved = JSON.parse(String(imagesWidget?.value || "[]"));
+    if (Array.isArray(saved)) selected = saved.map(String).filter(Boolean).slice(0, MAX_IMAGES);
+  } catch (err) {
+    selected = [];
   }
 
-  function selectImage(name) {
-    currentImage = name || "";
-    if (imageWidget) {
-      imageWidget.value = currentImage;
-      imageWidget.callback?.(currentImage);
+  function syncWidget() {
+    if (!imagesWidget) return;
+    imagesWidget.value = JSON.stringify(selected);
+    imagesWidget.callback?.(imagesWidget.value);
+  }
+
+  // 每个选中图片对应一个 image_N 输出（至少保留 1 个输出槽）
+  function syncOutputs() {
+    const n = Math.max(1, Math.min(selected.length, MAX_IMAGES));
+    const outs = node.outputs || [];
+    if (n > outs.length) {
+      for (let i = outs.length; i < n; i++) node.addOutput(`image_${i + 1}`, "IMAGE");
+    } else if (n < outs.length) {
+      for (let i = outs.length - 1; i >= n; i--) {
+        try { node.disconnectOutput(i); } catch (e) { /* ignore */ }
+        try { node.removeOutput(i); } catch (e) { node.outputs.splice(i, 1); }
+      }
     }
-    highlight(currentImage);
-    status.textContent = currentImage ? `已选择：${currentImage}` : "请选择图片";
     node.setDirtyCanvas?.(true, true);
+  }
+
+  function refreshSelectionUI() {
+    for (const cell of grid.children) {
+      const name = cell.dataset?.name;
+      if (!name) continue;
+      const idx = selected.indexOf(name);
+      cell.style.borderColor = idx >= 0 ? "#ffb347" : "transparent";
+      const badge = cell.querySelector(".jy-check");
+      if (badge) {
+        badge.style.display = idx >= 0 ? "flex" : "none";
+        badge.textContent = String(idx + 1);
+      }
+    }
+    const n = selected.length;
+    countLabel.textContent = n ? `已选 ${n} / ${currentItems.length} 张` : `未选择图片 · 共 ${currentItems.length} 张`;
+    status.textContent = n
+      ? `已选 ${n} 张 · 输出 ${Math.max(1, Math.min(n, MAX_IMAGES))} 个 image`
+      : "点击缩略图多选；每选中一张增加一个输出";
+    btnAll.disabled = !currentItems.length;
+    btnClear.disabled = !n;
+  }
+
+  function toggle(name) {
+    const i = selected.indexOf(name);
+    if (i >= 0) {
+      selected.splice(i, 1);
+    } else {
+      if (selected.length >= MAX_IMAGES) {
+        status.textContent = `最多选择 ${MAX_IMAGES} 张`;
+        return;
+      }
+      selected.push(name);
+    }
+    syncWidget();
+    refreshSelectionUI();
+    syncOutputs();
   }
 
   function render(items) {
@@ -114,11 +184,17 @@ function setup(node) {
       label.style.cssText =
         "font-size:9px;color:#ccc;padding:2px 3px;white-space:nowrap;overflow:hidden;" +
         "text-overflow:ellipsis;background:rgba(0,0,0,.65);";
-      cell.append(img, label);
-      cell.onclick = () => selectImage(item.name);
+      const badge = document.createElement("span");
+      badge.className = "jy-check";
+      badge.style.cssText =
+        "display:none;position:absolute;top:3px;right:3px;width:18px;height:18px;border-radius:50%;" +
+        "background:#ffb347;color:#111;font:bold 11px/18px sans-serif;text-align:center;" +
+        "align-items:center;justify-content:center;box-shadow:0 0 0 2px rgba(0,0,0,.5);";
+      cell.append(img, label, badge);
+      cell.onclick = () => toggle(item.name);
       grid.appendChild(cell);
     }
-    highlight(currentImage);
+    refreshSelectionUI();
   }
 
   async function loadImages() {
@@ -127,8 +203,9 @@ function setup(node) {
     pathLabel.textContent = folder || "未选择文件夹";
     pathLabel.title = folder;
     if (!folder) {
+      currentItems = [];
       render([]);
-      status.textContent = "请先选择文件夹";
+      refreshSelectionUI();
       return;
     }
     status.textContent = "扫描中…";
@@ -136,20 +213,19 @@ function setup(node) {
       const resp = await fetch(`/jy/list_images?folder=${encodeURIComponent(folder)}`);
       const data = await resp.json().catch(() => ({}));
       if (data.error) {
+        currentItems = [];
         render([]);
+        refreshSelectionUI();
         status.textContent = `扫描失败：${data.error}`;
         return;
       }
-      const items = data.images || [];
-      if (imageWidget) {
-        imageWidget.options = imageWidget.options || {};
-        imageWidget.options.values = items.length ? items.map((it) => it.name) : [""];
-      }
-      const saved = String(imageWidget?.value || "").trim();
-      currentImage = items.some((it) => it.name === saved) ? saved : "";
-      if (imageWidget && imageWidget.value !== currentImage) imageWidget.value = currentImage;
-      render(items);
-      status.textContent = `共 ${items.length} 张图片` + (currentImage ? ` · 已选 ${currentImage}` : "");
+      currentItems = data.images || [];
+      const names = new Set(currentItems.map((it) => it.name));
+      selected = selected.filter((n) => names.has(n)).slice(0, MAX_IMAGES);
+      syncWidget();
+      render(currentItems);
+      syncOutputs();
+      status.textContent = `共 ${currentItems.length} 张图片 · 点击多选`;
       node.setDirtyCanvas?.(true, true);
     } catch (err) {
       status.textContent = `扫描失败：${err}`;
@@ -159,6 +235,8 @@ function setup(node) {
   function setFolder(folder) {
     folderWidget.value = folder;
     folderWidget.callback?.(folder);
+    selected = [];
+    syncWidget();
     loadImages();
   }
 
@@ -278,32 +356,37 @@ function setup(node) {
       return;
     }
     if (native?.cancelled) return;
-    // 系统对话框不可用时回退到内置目录浏览
     openBrowser();
   };
 
-  // 手动输入路径后自动扫描
+  btnAll.onclick = () => {
+    selected = currentItems.slice(0, MAX_IMAGES).map((it) => it.name);
+    syncWidget();
+    refreshSelectionUI();
+    syncOutputs();
+  };
+
+  btnClear.onclick = () => {
+    selected = [];
+    syncWidget();
+    refreshSelectionUI();
+    syncOutputs();
+  };
+
   if (folderWidget.inputEl) {
     folderWidget.inputEl.addEventListener("change", () => loadImages());
   }
 
-  imageWidget?.addEventListener?.("change", () => highlight(imageWidget.value));
-
-  // 原生下拉框变化时同步高亮
-  if (imageWidget) {
-    const original = imageWidget.callback;
-    imageWidget.callback = function () {
-      currentImage = String(imageWidget.value || "");
-      highlight(currentImage);
-      return original?.apply(this, arguments);
-    };
-  }
-
   node.__jyImageRefresh = loadImages;
-  node.__jyImageSelect = selectImage;
+  node.__jyImageSyncOutputs = syncOutputs;
 
+  // 创建时先保留全部输出槽，等工作流连线恢复后再按选中数量裁剪，避免丢失已保存的连线。
   setTimeout(() => {
     if (String(folderWidget.value || "").trim()) loadImages();
+    else {
+      refreshSelectionUI();
+      syncOutputs();
+    }
   }, 0);
 }
 

@@ -5,26 +5,20 @@ JYImageProcess
 
 ComfyUI 自定义节点集合，包含：
 
-1. JY 文件夹图片加载器（JYLoadImagesFromFolder）
-   - 鼠标点击选择文件夹，循环加载指定文件夹里的图片
-   - 支持是否包含子文件夹
-   - 以 IMAGE batch 方式输出，尺寸不一致时用最大画布居中黑边填充（原图不缩放、不变形）
+1. JY 文件夹图片加载器（JYLoadImageFromFolder）
+   - 选择文件夹后可多选图片，每选中一张输出一个 IMAGE
+   - 直接读取原文件，不复制到 input 目录
 
-2. JY 图片加载器（文件夹）（JYLoadImageFromFolder）
-   - 通过节点内「选择文件夹」浏览服务器目录
-   - 扫描所选文件夹中的图片（仅图片格式，不含子目录），显示缩略图与文件名
-   - 点选图片后直接加载原文件，不复制到 input 目录
-
-3. JY 视频取帧参考（JYVideoFrames）
+2. JY 视频取帧参考（JYVideoFrames）
    - 载入视频、预览并截取任意长度窗口内最多 10 帧，输出 frame_1~frame_10
    - 迁移自「Qwen-Image-2.1 MLX 视频取帧参考」
 
-4. JY 扩图板（JYOutpaintPad）
+3. JY 扩图板（JYOutpaintPad）
    - 为扩图（outpainting）准备画布，支持 smear / grey / mirror 三种填充
    - 可按目标尺寸或四边 margin 扩图，输出 IMAGE 与 MASK
    - 迁移自「Z-Image-Turbo MLX 扩图板」
 
-5. Image Save JPG (with date folder)（ImageSaveJPG）
+4. Image Save JPG (with date folder)（ImageSaveJPG）
    - 始终使用 ComfyUI 服务器自身配置的输出目录
    - 默认保存为 JPG，可配置质量 / DPI / 优化
    - 支持按日期自动建立子文件夹
@@ -192,162 +186,6 @@ def _pil_to_tensor(image: Image.Image) -> torch.Tensor:
 def _say(message: str) -> None:
     """统一日志输出。"""
     print("[JYImageProcess] " + message)
-
-
-# ============================================================================
-# 节点：JYLoadImagesFromFolder — 文件夹图片批量加载器
-# ============================================================================
-
-class JYLoadImagesFromFolder:
-    """
-    鼠标点击选择文件夹，循环加载指定文件夹里的图片，以 IMAGE batch 方式输出。
-    支持是否包含子文件夹。
-    """
-
-    def __init__(self):
-        self.temp_dir = folder_paths.get_temp_directory()
-
-    @classmethod
-    def INPUT_TYPES(cls):
-        return {
-            "required": {
-                "folder_path": ("STRING", {
-                    "default": "",
-                    "multiline": False,
-                    "tooltip": "点击选择文件夹或手动输入文件夹绝对路径",
-                }),
-                "include_subfolders": ("BOOLEAN", {
-                    "default": False,
-                    "tooltip": "是否包含选中文件夹下所有子文件夹中的图片",
-                }),
-            },
-            "hidden": {
-                "prompt": "PROMPT",
-                "extra_pnginfo": "EXTRA_PNGINFO",
-            },
-        }
-
-    RETURN_TYPES = ("IMAGE",)
-    RETURN_NAMES = ("images",)
-    FUNCTION = "load_images"
-    CATEGORY = "JYImageProcess/图像"
-    DESCRIPTION = "鼠标选择文件夹，循环加载文件夹内所有图片，以 IMAGE batch 方式输出（支持包含子文件夹）"
-
-    def load_images(self, folder_path, include_subfolders=False,
-                    prompt=None, extra_pnginfo=None):
-        # 验证文件夹路径
-        if not folder_path or not folder_path.strip():
-            raise RuntimeError("[JYLoadImagesFromFolder] 请点击选择或指定一个有效的文件夹路径。")
-
-        folder_path = folder_path.strip()
-        if not os.path.isdir(folder_path):
-            raise RuntimeError(
-                "[JYLoadImagesFromFolder] 文件夹路径不存在或不是目录: %s" % folder_path
-            )
-
-        # 收集图片文件
-        image_files = []
-        if include_subfolders:
-            for root, _, files in os.walk(folder_path):
-                for fname in files:
-                    ext = os.path.splitext(fname)[1].lower()
-                    if ext in _IMAGE_EXTENSIONS:
-                        image_files.append(os.path.join(root, fname))
-            image_files.sort()
-        else:
-            try:
-                entries = os.listdir(folder_path)
-            except FileNotFoundError:
-                entries = []
-            for fname in sorted(entries):
-                full = os.path.join(folder_path, fname)
-                if not os.path.isfile(full):
-                    continue
-                ext = os.path.splitext(fname)[1].lower()
-                if ext in _IMAGE_EXTENSIONS:
-                    image_files.append(full)
-
-        if not image_files:
-            raise RuntimeError(
-                "[JYLoadImagesFromFolder] 文件夹中未发现任何图片文件: %s" % folder_path
-            )
-
-        # 一次性加载所有图片到内存，保持原图尺寸，不做任何缩放。
-        # 若各图片尺寸不一致，以文件夹内最大的 H×W 为画布，把小图居中
-        # 黑边填充到同一尺寸，原图内容原样保留（不缩放、不变形），从而
-        # 可以安全地用 np.stack 组成 IMAGE batch
-        images = []
-        max_h = 0
-        max_w = 0
-        for fpath in image_files:
-            try:
-                arr = _load_image_rgb(fpath)
-            except Exception as e:
-                raise RuntimeError(
-                    "[JYLoadImagesFromFolder] 无法读取图片 %s: %s" % (os.path.basename(fpath), e)
-                )
-            images.append(arr)
-            h, w = arr.shape[0], arr.shape[1]
-            if h > max_h:
-                max_h = h
-            if w > max_w:
-                max_w = w
-
-        # 把各图居中填充到 (max_h, max_w, 3)，不足部分补黑色
-        padded_images = []
-        for arr in images:
-            h, w = arr.shape[0], arr.shape[1]
-            if h == max_h and w == max_w:
-                padded_images.append(arr)
-                continue
-            canvas = np.zeros((max_h, max_w, 3), dtype=np.float32)
-            top = (max_h - h) // 2
-            left = (max_w - w) // 2
-            canvas[top:top + h, left:left + w, :] = arr
-            padded_images.append(canvas)
-        images = padded_images
-
-        # 堆叠为 ComfyUI IMAGE batch (B, H, W, C)，值范围 0~1 float32
-        batch = np.stack(images, axis=0)
-
-        return (batch,)
-
-    @classmethod
-    def IS_CHANGED(cls, folder_path, include_subfolders=False):
-        """文件夹内容变化时触发重新执行（用于缓存控制）。"""
-        if not folder_path or not folder_path.strip():
-            return float("NaN")
-        folder_path = folder_path.strip()
-        if not os.path.isdir(folder_path):
-            return float("NaN")
-        try:
-            mtime = os.path.getmtime(folder_path)
-            count = 0
-            if include_subfolders:
-                for root, _, files in os.walk(folder_path):
-                    for fname in files:
-                        ext = os.path.splitext(fname)[1].lower()
-                        if ext in _IMAGE_EXTENSIONS:
-                            count += 1
-            else:
-                for fname in os.listdir(folder_path):
-                    full = os.path.join(folder_path, fname)
-                    if os.path.isfile(full):
-                        ext = os.path.splitext(fname)[1].lower()
-                        if ext in _IMAGE_EXTENSIONS:
-                            count += 1
-            return float(mtime) + count * 1e-6
-        except Exception:
-            return float("NaN")
-
-    @classmethod
-    def VALIDATE_INPUTS(cls, folder_path, include_subfolders=False):
-        """验证输入。"""
-        if not folder_path or not folder_path.strip():
-            return "请点击选择或指定一个有效的文件夹路径。"
-        if not os.path.isdir(folder_path.strip()):
-            return "文件夹路径不存在或不是目录: %s" % folder_path
-        return True
 
 
 # ============================================================================
@@ -597,11 +435,28 @@ def _decode_frames(path, targets, max_size):
 
 
 # ============================================================================
-# 节点：JYLoadImageFromFolder — 从任意文件夹选择单张图片
+# 节点：JYLoadImageFromFolder — 从任意文件夹多选图片
 # ============================================================================
 
+_MAX_SELECTED_IMAGES = 20
+
+
+def _parse_selected_images(raw):
+    """解析 images 控件：JSON 数组（前端写入）或逗号/换行分隔的文件名。"""
+    raw = (raw or "").strip()
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+        if isinstance(data, list):
+            return [str(x).strip() for x in data if str(x).strip()]
+    except Exception:
+        pass
+    return [t.strip() for t in re.split(r"[,\n]", raw) if t.strip()]
+
+
 class JYLoadImageFromFolder:
-    """从用户选择的文件夹中挑选单张图片直接加载（不复制到 input 目录）。"""
+    """从所选文件夹多选图片，每选中一张输出一个 IMAGE（不复制到 input 目录）。"""
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -611,8 +466,9 @@ class JYLoadImageFromFolder:
                     "default": "",
                     "tooltip": "图片所在文件夹；点击节点内的「选择文件夹」按钮浏览选择",
                 }),
-                "image": ([""], {
-                    "tooltip": "选择文件夹后，从节点缩略图中点选图片",
+                "images": ("STRING", {
+                    "default": "[]",
+                    "tooltip": "已选图片列表（JSON 数组，由节点缩略图多选写入）",
                 }),
             },
             "hidden": {
@@ -621,52 +477,54 @@ class JYLoadImageFromFolder:
             },
         }
 
-    RETURN_TYPES = ("IMAGE", "MASK", "STRING")
-    RETURN_NAMES = ("IMAGE", "MASK", "filename")
+    RETURN_TYPES = tuple(["IMAGE"] * _MAX_SELECTED_IMAGES)
+    RETURN_NAMES = tuple(f"image_{i}" for i in range(1, _MAX_SELECTED_IMAGES + 1))
     FUNCTION = "load"
     CATEGORY = "JYImageProcess/图像"
-    DESCRIPTION = "从所选文件夹直接加载单张图片（缩略图选择，不复制到 input 目录）"
+    DESCRIPTION = "从所选文件夹多选图片，每选中一张输出一个 IMAGE（最多 20）"
 
-    def load(self, folder_path, image, prompt=None, extra_pnginfo=None):
+    def load(self, folder_path, images, prompt=None, extra_pnginfo=None):
         folder = (folder_path or "").strip()
         if not folder or not os.path.isdir(folder):
             raise RuntimeError("[JYLoadImageFromFolder] 请选择一个有效的图片文件夹。")
-        name = (image or "").strip()
-        if not name:
-            raise RuntimeError("[JYLoadImageFromFolder] 请先在节点缩略图中选择一张图片。")
+        names = _parse_selected_images(images)
+        if not names:
+            raise RuntimeError("[JYLoadImageFromFolder] 请先在节点缩略图中选择至少一张图片。")
 
-        path = _resolve_image_file(folder, name)
-        if not os.path.isfile(path):
-            raise RuntimeError(f"[JYLoadImageFromFolder] 图片不存在：{path}")
-
-        img = Image.open(path)
-        img = ImageOps.exif_transpose(img)
-        if "A" in img.getbands():
-            alpha = np.array(img.getchannel("A")).astype(np.float32) / 255.0
-            mask = 1.0 - torch.from_numpy(alpha)
-        else:
-            mask = torch.zeros((img.height, img.width), dtype=torch.float32)
-
-        return (_pil_to_tensor(img.convert("RGB")), mask, name)
+        tensors = []
+        for name in names[:_MAX_SELECTED_IMAGES]:
+            path = _resolve_image_file(folder, name)
+            if not os.path.isfile(path):
+                raise RuntimeError(f"[JYLoadImageFromFolder] 图片不存在：{path}")
+            img = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
+            tensors.append(_pil_to_tensor(img))
+        return tuple(tensors)
 
     @classmethod
-    def IS_CHANGED(cls, folder_path, image):
+    def IS_CHANGED(cls, folder_path, images):
+        folder = (folder_path or "").strip()
+        names = _parse_selected_images(images)
+        if not names:
+            return float("NaN")
+        stamp = 0
         try:
-            path = _resolve_image_file((folder_path or "").strip(), (image or "").strip())
-            return float(os.stat(path).st_mtime_ns)
+            for name in names:
+                stamp = max(stamp, os.stat(_resolve_image_file(folder, name)).st_mtime_ns)
         except Exception:
             return float("NaN")
+        return float(stamp)
 
     @classmethod
-    def VALIDATE_INPUTS(cls, folder_path, image):
+    def VALIDATE_INPUTS(cls, folder_path, images):
         folder = (folder_path or "").strip()
         if not folder or not os.path.isdir(folder):
             return "请选择一个有效的图片文件夹。"
-        name = (image or "").strip()
-        if not name:
+        names = _parse_selected_images(images)
+        if not names:
             return "请先在节点缩略图中选择图片。"
-        if not os.path.isfile(_resolve_image_file(folder, name)):
-            return f"图片不存在：{name}"
+        for name in names[:_MAX_SELECTED_IMAGES]:
+            if not os.path.isfile(_resolve_image_file(folder, name)):
+                return f"图片不存在：{name}"
         return True
 
 
@@ -1240,7 +1098,6 @@ if _PROMPT_SERVER is not None:
 # ============================================================================
 
 NODE_CLASS_MAPPINGS = {
-    "JYLoadImagesFromFolder": JYLoadImagesFromFolder,
     "JYLoadImageFromFolder": JYLoadImageFromFolder,
     "JYVideoFrames": JYVideoFrames,
     "JYOutpaintPad": JYOutpaintPad,
@@ -1248,8 +1105,7 @@ NODE_CLASS_MAPPINGS = {
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "JYLoadImagesFromFolder": "JY 文件夹图片加载器",
-    "JYLoadImageFromFolder": "JY 图片加载器（文件夹）",
+    "JYLoadImageFromFolder": "JY 文件夹图片加载器",
     "JYVideoFrames": "JY 视频取帧参考",
     "JYOutpaintPad": "JY 扩图板",
     "ImageSaveJPG": "图像保存 JPG",

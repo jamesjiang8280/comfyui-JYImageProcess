@@ -4,69 +4,42 @@
 
 | 节点 | 注册 ID | 分类 |
 |---|---|---|
-| JY 文件夹图片加载器 | `JYLoadImagesFromFolder` | `JYImageProcess/图像` |
-| JY 图片加载器（文件夹） | `JYLoadImageFromFolder` | `JYImageProcess/图像` |
+| JY 文件夹图片加载器 | `JYLoadImageFromFolder` | `JYImageProcess/图像` |
 | JY 视频取帧参考 | `JYVideoFrames` | `JYImageProcess/图像` |
 | JY 扩图板 | `JYOutpaintPad` | `JYImageProcess/图像` |
 | 图像保存 JPG | `ImageSaveJPG` | `image` |
 
 ---
 
-## 1. JY 文件夹图片加载器（JYLoadImagesFromFolder）
+## 1. JY 文件夹图片加载器（JYLoadImageFromFolder）
 
-鼠标选择文件夹（或手动输入绝对路径），循环加载文件夹内所有图片，以 **IMAGE batch** 方式一次性输出。
-
-### 输入
-
-| 参数 | 类型 | 说明 |
-|---|---|---|
-| `folder_path` | STRING | 图片文件夹绝对路径。支持手动输入，或点击「📁 选择文件夹」调用系统原生文件夹选择框（macOS Finder / Windows 资源管理器） |
-| `include_subfolders` | BOOLEAN | 是否包含所选文件夹下所有子文件夹中的图片 |
-
-### 输出
-
-| 输出 | 类型 | 说明 |
-|---|---|---|
-| `images` | IMAGE | 图片 batch，形状 `(B, H, W, C)`，值域 0~1 |
-
-### 说明
-
-- 节点内提供「📁 选择文件夹」按钮（调用系统原生文件夹对话框），也可手动输入路径；选择后节点内显示该文件夹及子文件夹的**结构树**（每层图片数量，不显示图片）
-- 支持扩展名：`.png / .jpg / .jpeg / .webp / .bmp / .gif / .tiff / .tif`
-- 图片尺寸不一致时，以文件夹内最大 `H×W` 为画布，小图**居中黑边填充**（原图内容不缩放、不变形），再安全 `np.stack` 成 batch，避免 `all input arrays must have the same shape` 报错
-- 文件夹内容变化时自动重新执行（`IS_CHANGED`），路径无效时给出明确提示（`VALIDATE_INPUTS`）
-
----
-
-## 2. JY 图片加载器（文件夹）（JYLoadImageFromFolder）
-
-不依赖 ComfyUI 的 `input` 目录：点击节点内「📁 选择文件夹」打开系统原生文件夹选择框（macOS Finder / Windows 资源管理器；不可用时回退到内置目录浏览），选定后自动扫描该目录中的图片，显示缩略图与文件名，点选即可直接加载原文件（**不会复制到 `input` 目录**）。`folder_path` 也支持手动输入。
+不依赖 ComfyUI 的 `input` 目录：点击节点内「📁 选择文件夹」打开系统原生文件夹选择框（macOS Finder / Windows 资源管理器；不可用时回退到内置目录浏览），扫描该目录中的图片并显示缩略图。**缩略图支持多选**，每选中一张图片就增加一个 `image_N` 输出。
 
 ### 输入
 
 | 参数 | 类型 | 说明 |
 |---|---|---|
-| `folder_path` | STRING | 图片所在文件夹绝对路径（由节点内目录浏览弹窗写入） |
-| `image` | COMBO | 所选文件夹中的图片文件名（点击缩略图或下拉框选择） |
+| `folder_path` | STRING | 图片所在文件夹绝对路径（也支持手动输入） |
+| `images` | STRING | 已选图片列表（JSON 数组，由节点缩略图多选自动写入，界面隐藏） |
 
 ### 输出
 
 | 输出 | 类型 | 说明 |
 |---|---|---|
-| `IMAGE` | IMAGE | 图片张量 `(1, H, W, 3)`，值域 0~1 |
-| `MASK` | MASK | 透明通道 mask（`1 - alpha`，不透明为 0）；无 Alpha 时为全 0 |
-| `filename` | STRING | 图片文件名 |
+| `image_1` … `image_N` | IMAGE | 每张选中的图片对应一个输出，`(1, H, W, 3)`，值域 0~1；最多 20 个 |
 
 ### 说明
 
 - **只扫描图片文件**（`.png / .jpg / .jpeg / .webp / .bmp / .gif / .tiff / .tif`），其他格式文件与子文件夹均被忽略
+- 多选：点击缩略图切换选中，选中项带序号角标；支持「全选」「清空」；选中数量变化时自动增减 `image_N` 输出
+- 直接读取所选目录中的原文件，**不会复制到 `input` 目录**
 - 文件路径在加载边界做校验：仅允许所选文件夹的直接子文件，拒绝子目录与路径穿越
 - 缩略图通过 `GET /jy/image_thumb` 生成并缓存（EXIF 方向已校正）；目录浏览使用 `GET /jy/browse`，图片列表使用 `GET /jy/list_images`
 - 图片修改时间变化时自动重新执行（`IS_CHANGED`）
 
 ---
 
-## 3. JY 视频取帧参考（JYVideoFrames）
+## 2. JY 视频取帧参考（JYVideoFrames）
 
 载入视频、在节点内预览并截取任意长度窗口内最多 10 帧，输出 `frame_1` ~ `frame_10` 作为图像编辑节点的参考图。
 
@@ -101,7 +74,7 @@
 
 ---
 
-## 4. JY 扩图板（JYOutpaintPad）
+## 3. JY 扩图板（JYOutpaintPad）
 
 为扩图（outpainting）准备画布，支持三种填充方式，输出图像与 mask。迁移自「Z-Image-Turbo MLX 扩图板」。
 
@@ -126,7 +99,7 @@
 
 ---
 
-## 5. 图像保存 JPG（ImageSaveJPG）
+## 4. 图像保存 JPG（ImageSaveJPG）
 
 保存为 JPG，可按日期自动建立子文件夹，输出目录跟随 ComfyUI 配置。
 
@@ -155,7 +128,6 @@
 ComfyUI/custom_nodes/JYImageProcess/
 ├── __init__.py
 ├── web/
-│   ├── jy_folder_picker.js
 │   └── js/
 │       ├── jy_video_frames.js
 │       └── jy_image_loader.js
