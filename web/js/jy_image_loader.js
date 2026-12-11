@@ -68,8 +68,39 @@ function setup(node) {
 
   const grid = document.createElement("div");
   grid.style.cssText =
-    "display:grid;grid-template-columns:repeat(4,1fr);gap:4px;flex:1 1 auto;min-height:0;" +
+    "display:grid;grid-template-columns:repeat(4,1fr);gap:4px;flex:0 0 auto;max-height:230px;min-height:96px;" +
     "overflow:auto;padding:0;background:transparent;align-content:start;";
+
+  const preview = document.createElement("div");
+  preview.style.cssText =
+    "position:relative;flex:1 1 auto;min-height:140px;background:#0b0b0b;border-radius:6px;" +
+    "overflow:hidden;display:flex;align-items:center;justify-content:center;";
+
+  const previewImg = document.createElement("img");
+  previewImg.style.cssText = "max-width:100%;max-height:100%;object-fit:contain;display:none;";
+
+  const previewEmpty = document.createElement("div");
+  previewEmpty.textContent = "选中图片后在此预览";
+  previewEmpty.style.cssText = "font-size:11px;color:#666;";
+
+  const previewLabel = document.createElement("div");
+  previewLabel.style.cssText =
+    "position:absolute;left:8px;bottom:6px;font-size:10px;color:#ddd;background:rgba(0,0,0,.55);" +
+    "padding:2px 6px;border-radius:4px;max-width:calc(100% - 16px);white-space:nowrap;" +
+    "overflow:hidden;text-overflow:ellipsis;display:none;";
+
+  const arrowCss =
+    "position:absolute;top:50%;transform:translateY(-50%);width:30px;height:46px;display:none;" +
+    "align-items:center;justify-content:center;border:0;border-radius:6px;background:rgba(0,0,0,.45);" +
+    "color:#fff;font-size:24px;line-height:1;cursor:pointer;z-index:2;";
+  const btnPrev = document.createElement("button");
+  btnPrev.textContent = "‹";
+  btnPrev.style.cssText = arrowCss + "left:6px;";
+  const btnNext = document.createElement("button");
+  btnNext.textContent = "›";
+  btnNext.style.cssText = arrowCss + "right:6px;";
+
+  preview.append(previewImg, previewEmpty, previewLabel, btnPrev, btnNext);
 
   const status = document.createElement("div");
   status.style.cssText =
@@ -77,7 +108,7 @@ function setup(node) {
     "text-overflow:ellipsis;flex:0 0 auto;";
   status.textContent = "请选择文件夹";
 
-  box.append(header, tools, grid, status);
+  box.append(header, tools, grid, preview, status);
 
   const domWidget = node.addDOMWidget("image_picker", "jy_image_picker", box, {
     serialize: false,
@@ -102,6 +133,7 @@ function setup(node) {
   let currentFolder = "";
   let currentItems = [];
   let selected = [];
+  let previewIndex = 0;
   try {
     const saved = JSON.parse(String(imagesWidget?.value || "[]"));
     if (Array.isArray(saved)) selected = saved.map(String).filter(Boolean).slice(0, MAX_IMAGES);
@@ -149,18 +181,47 @@ function setup(node) {
       : "点击缩略图多选；每选中一张增加一个输出";
     btnAll.disabled = !currentItems.length;
     btnClear.disabled = !n;
+    updatePreview();
+  }
+
+  // 大图预览：展示当前选中项，多选时可用左右箭头切换
+  function updatePreview() {
+    if (!selected.length || !currentFolder) {
+      previewImg.style.display = "none";
+      previewEmpty.style.display = "block";
+      previewLabel.style.display = "none";
+      btnPrev.style.display = "none";
+      btnNext.style.display = "none";
+      return;
+    }
+    previewIndex = Math.max(0, Math.min(previewIndex, selected.length - 1));
+    const name = selected[previewIndex];
+    const url = `/jy/image_thumb?folder=${encodeURIComponent(currentFolder)}&name=${encodeURIComponent(name)}&size=1024`;
+    if (previewImg.dataset.url !== url) {
+      previewImg.dataset.url = url;
+      previewImg.src = url;
+    }
+    previewImg.style.display = "block";
+    previewEmpty.style.display = "none";
+    previewLabel.style.display = "block";
+    previewLabel.textContent = `${previewIndex + 1}/${selected.length} · ${name}`;
+    const multi = selected.length > 1;
+    btnPrev.style.display = multi ? "flex" : "none";
+    btnNext.style.display = multi ? "flex" : "none";
   }
 
   function toggle(name) {
     const i = selected.indexOf(name);
     if (i >= 0) {
       selected.splice(i, 1);
+      if (previewIndex >= selected.length) previewIndex = Math.max(0, selected.length - 1);
     } else {
       if (selected.length >= MAX_IMAGES) {
         status.textContent = `最多选择 ${MAX_IMAGES} 张`;
         return;
       }
       selected.push(name);
+      previewIndex = selected.length - 1;
     }
     syncWidget();
     refreshSelectionUI();
@@ -230,6 +291,7 @@ function setup(node) {
       currentItems = data.images || [];
       const names = new Set(currentItems.map((it) => it.name));
       selected = selected.filter((n) => names.has(n)).slice(0, MAX_IMAGES);
+      previewIndex = Math.min(previewIndex, Math.max(0, selected.length - 1));
       syncWidget();
       render(currentItems);
       syncOutputs();
@@ -244,6 +306,7 @@ function setup(node) {
     folderWidget.value = folder;
     folderWidget.callback?.(folder);
     selected = [];
+    previewIndex = 0;
     syncWidget();
     loadImages();
   }
@@ -369,6 +432,7 @@ function setup(node) {
 
   btnAll.onclick = () => {
     selected = currentItems.slice(0, MAX_IMAGES).map((it) => it.name);
+    previewIndex = 0;
     syncWidget();
     refreshSelectionUI();
     syncOutputs();
@@ -376,9 +440,24 @@ function setup(node) {
 
   btnClear.onclick = () => {
     selected = [];
+    previewIndex = 0;
     syncWidget();
     refreshSelectionUI();
     syncOutputs();
+  };
+
+  btnPrev.onclick = (ev) => {
+    ev.stopPropagation();
+    if (selected.length < 2) return;
+    previewIndex = (previewIndex - 1 + selected.length) % selected.length;
+    updatePreview();
+  };
+
+  btnNext.onclick = (ev) => {
+    ev.stopPropagation();
+    if (selected.length < 2) return;
+    previewIndex = (previewIndex + 1) % selected.length;
+    updatePreview();
   };
 
   if (folderWidget.inputEl) {
