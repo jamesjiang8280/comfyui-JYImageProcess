@@ -79,13 +79,21 @@ function setup(node) {
 
   box.append(header, tools, grid, status);
 
-  node.addDOMWidget("image_picker", "jy_image_picker", box, {
+  const domWidget = node.addDOMWidget("image_picker", "jy_image_picker", box, {
     serialize: false,
     hideOnZoom: false,
     margin: 0,
     getMinHeight: () => 170,
     getMaxHeight: () => 100000,
   });
+
+  // 面板宽度跟随节点当前宽度（避免使用缓存的渲染宽度导致面板不贴合右边缘）
+  const originalOnDraw = domWidget.options.onDraw;
+  domWidget.options.onDraw = function (w) {
+    const currentWidth = w.node?.size?.[0];
+    if (currentWidth) w.width = currentWidth;
+    if (originalOnDraw) originalOnDraw.call(this, w);
+  };
 
   const width = Math.max(node.size?.[0] ?? 0, 460);
   const height = Math.max(node.size?.[1] ?? 0, 660);

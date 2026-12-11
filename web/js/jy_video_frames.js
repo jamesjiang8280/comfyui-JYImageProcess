@@ -103,13 +103,21 @@ function setup(node) {
   hint.textContent = "点击时间轴定位 · 右键黄点取消该帧（自动重排）· Shift+点击也可删除 · 最多 10 帧";
   box.append(hint);
 
-  node.addDOMWidget("video_frames_preview", "jy_video_frames", box, {
+  const domWidget = node.addDOMWidget("video_frames_preview", "jy_video_frames", box, {
     serialize: false,
     hideOnZoom: false,
     getMinHeight: () => 330,
     getMaxHeight: () => 330,
     getHeight: () => 330,
   });
+
+  // 面板宽度同步节点当前宽度，避免使用创建时的宽度缓存
+  const originalOnDraw = domWidget.options.onDraw;
+  domWidget.options.onDraw = function (w) {
+    const currentWidth = w.node?.size?.[0];
+    if (currentWidth) w.width = currentWidth;
+    if (originalOnDraw) originalOnDraw.call(this, w);
+  };
 
   const width = Math.max(node.size?.[0] ?? 0, 500);
   const height = Math.max(node.size?.[1] ?? 0, 660);
