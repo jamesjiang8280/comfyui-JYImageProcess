@@ -319,11 +319,11 @@ function setup(node) {
 
     const panel = document.createElement("div");
     panel.style.cssText =
-      "width:min(560px,90vw);height:min(70vh,560px);display:flex;flex-direction:column;" +
+      "width:min(880px,94vw);height:min(78vh,640px);display:flex;flex-direction:column;" +
       "background:#1e1e1e;border:1px solid #444;border-radius:10px;overflow:hidden;";
 
     const title = document.createElement("div");
-    title.textContent = "选择图片文件夹";
+    title.textContent = "选择图片文件夹（可预览图片）";
     title.style.cssText = "padding:10px 12px;font-size:13px;color:#eee;border-bottom:1px solid #333;";
 
     const pathRow = document.createElement("div");
@@ -336,8 +336,39 @@ function setup(node) {
     styleButton(btnUp);
     pathRow.append(pathText, btnUp);
 
-    const list = document.createElement("div");
-    list.style.cssText = "flex:1;overflow:auto;padding:0 8px 8px;";
+    const body = document.createElement("div");
+    body.style.cssText = "display:flex;gap:8px;flex:1;min-height:0;padding:0 12px;";
+
+    const left = document.createElement("div");
+    left.style.cssText =
+      "width:230px;flex:0 0 230px;overflow:auto;background:#161616;border-radius:6px;padding:4px;";
+
+    const right = document.createElement("div");
+    right.style.cssText =
+      "flex:1;display:flex;flex-direction:column;gap:6px;min-height:0;min-width:0;";
+
+    const previewBox = document.createElement("div");
+    previewBox.style.cssText =
+      "position:relative;flex:0 0 46%;min-height:120px;background:#000;border-radius:6px;" +
+      "display:flex;align-items:center;justify-content:center;overflow:hidden;";
+    const previewImg = document.createElement("img");
+    previewImg.style.cssText = "max-width:100%;max-height:100%;object-fit:contain;display:none;";
+    const previewHint = document.createElement("div");
+    previewHint.textContent = "点击右侧缩略图预览大图";
+    previewHint.style.cssText = "font-size:11px;color:#777;";
+    const previewLabel = document.createElement("div");
+    previewLabel.style.cssText =
+      "position:absolute;left:8px;bottom:6px;font-size:10px;color:#ddd;background:rgba(0,0,0,.55);" +
+      "padding:2px 6px;border-radius:4px;max-width:calc(100% - 16px);white-space:nowrap;" +
+      "overflow:hidden;text-overflow:ellipsis;display:none;";
+    previewBox.append(previewImg, previewHint, previewLabel);
+
+    const thumbs = document.createElement("div");
+    thumbs.style.cssText =
+      "flex:1 1 auto;min-height:0;overflow:auto;display:grid;grid-template-columns:repeat(4,1fr);" +
+      "gap:4px;align-content:start;";
+
+    right.append(previewBox, thumbs);
 
     const foot = document.createElement("div");
     foot.style.cssText =
@@ -350,7 +381,8 @@ function setup(node) {
     styleButton(btnOk);
     foot.append(btnCancel, btnOk);
 
-    panel.append(title, pathRow, list, foot);
+    body.append(left, right);
+    panel.append(title, pathRow, body, foot);
     overlay.appendChild(panel);
     document.body.appendChild(overlay);
 
@@ -366,33 +398,92 @@ function setup(node) {
       row.addEventListener("mouseenter", () => (row.style.background = "#2b2b2b"));
       row.addEventListener("mouseleave", () => (row.style.background = "transparent"));
       row.onclick = onClick;
-      list.appendChild(row);
+      left.appendChild(row);
+    }
+
+    function showPreview(url, name) {
+      previewImg.src = url;
+      previewImg.style.display = "block";
+      previewHint.style.display = "none";
+      previewLabel.style.display = "block";
+      previewLabel.textContent = name;
+    }
+
+    function renderThumbs(items) {
+      thumbs.innerHTML = "";
+      if (!items.length) {
+        const empty = document.createElement("div");
+        empty.textContent = "该文件夹下没有图片";
+        empty.style.cssText = "grid-column:1/-1;padding:10px;font-size:11px;color:#777;";
+        thumbs.appendChild(empty);
+        previewImg.style.display = "none";
+        previewHint.style.display = "block";
+        previewLabel.style.display = "none";
+        return;
+      }
+      for (const item of items) {
+        const cell = document.createElement("div");
+        cell.style.cssText =
+          "cursor:pointer;border-radius:4px;overflow:hidden;background:#000;";
+        const img = document.createElement("img");
+        img.src = item.thumb;
+        img.loading = "lazy";
+        img.style.cssText = "width:100%;height:64px;object-fit:cover;display:block;";
+        const label = document.createElement("div");
+        label.textContent = item.name;
+        label.title = item.name;
+        label.style.cssText =
+          "font-size:9px;color:#bbb;padding:2px 3px;white-space:nowrap;overflow:hidden;" +
+          "text-overflow:ellipsis;background:rgba(0,0,0,.6);";
+        cell.append(img, label);
+        cell.onclick = () => {
+          const url = `/jy/image_thumb?folder=${encodeURIComponent(currentPath)}&name=${encodeURIComponent(item.name)}&size=1024`;
+          showPreview(url, item.name);
+        };
+        thumbs.appendChild(cell);
+      }
+      const firstUrl = `/jy/image_thumb?folder=${encodeURIComponent(currentPath)}&name=${encodeURIComponent(items[0].name)}&size=1024`;
+      showPreview(firstUrl, items[0].name);
     }
 
     async function nav(path) {
       try {
-        const resp = await fetch(`/jy/browse?path=${encodeURIComponent(path || "")}`);
-        const data = await resp.json().catch(() => ({}));
+        const browseResp = await fetch(`/jy/browse?path=${encodeURIComponent(path || "")}`);
+        const data = await browseResp.json().catch(() => ({}));
         currentPath = data.path || "";
         parentPath = data.parent || null;
         pathText.textContent = currentPath || "（未知路径）";
-        list.innerHTML = "";
+        left.innerHTML = "";
         if (parentPath) addRow(".. 上一级", () => nav(parentPath));
         for (const name of data.dirs || []) {
-          addRow(name, () => nav(`${currentPath}/${name}`));
+          addRow("📁 " + name, () => nav(`${currentPath}/${name}`));
         }
-        if (!list.children.length) {
+        if (!left.children.length) {
           const empty = document.createElement("div");
           empty.textContent = "该目录下没有可进入的子文件夹";
           empty.style.cssText = "padding:10px;font-size:11px;color:#777;";
-          list.appendChild(empty);
+          left.appendChild(empty);
         }
+
+        // 用解析后的实际路径取图片（首次打开 path 为空时 browse 会回落到主目录）
+        let items = [];
+        if (currentPath) {
+          try {
+            const imagesResp = await fetch(`/jy/list_images?folder=${encodeURIComponent(currentPath)}`);
+            const imgData = await imagesResp.json().catch(() => ({}));
+            items = imgData.images || [];
+          } catch (err) {
+            items = [];
+          }
+        }
+        renderThumbs(items);
       } catch (err) {
-        list.innerHTML = "";
+        left.innerHTML = "";
+        thumbs.innerHTML = "";
         const errBox = document.createElement("div");
         errBox.textContent = `无法读取目录：${err}`;
         errBox.style.cssText = "padding:10px;font-size:11px;color:#e07b7b;";
-        list.appendChild(errBox);
+        left.appendChild(errBox);
       }
     }
 
@@ -411,6 +502,11 @@ function setup(node) {
   }
 
   btnFolder.onclick = async () => {
+    // Windows 的系统 FolderBrowserDialog 不支持图片预览，直接用内置资源管理器式选择框
+    if (/Windows/i.test(navigator.userAgent || "")) {
+      openBrowser();
+      return;
+    }
     btnFolder.disabled = true;
     btnFolder.textContent = "选择中…";
     let native = null;
