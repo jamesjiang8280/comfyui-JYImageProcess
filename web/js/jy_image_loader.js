@@ -178,6 +178,15 @@ function setup(node) {
         badge.style.display = idx >= 0 ? "flex" : "none";
         badge.textContent = String(idx + 1);
       }
+      const res = cell.querySelector(".jy-res");
+      if (res) {
+        if (idx >= 0 && cell.dataset.w && cell.dataset.h) {
+          res.textContent = `${cell.dataset.w}×${cell.dataset.h}`;
+          res.style.display = "block";
+        } else {
+          res.style.display = "none";
+        }
+      }
     }
     const n = selected.length;
     countLabel.textContent = n ? `已选 ${n} / ${currentItems.length} 张` : `未选择图片 · 共 ${currentItems.length} 张`;
@@ -209,7 +218,9 @@ function setup(node) {
     previewImg.style.display = "block";
     previewEmpty.style.display = "none";
     previewLabel.style.display = "block";
-    previewLabel.textContent = `${previewIndex + 1}/${selected.length} · ${name}`;
+    const item = currentItems.find((it) => it.name === name);
+    const resText = item && item.width ? ` · ${item.width}×${item.height}` : "";
+    previewLabel.textContent = `${previewIndex + 1}/${selected.length} · ${name}${resText}`;
     const multi = selected.length > 1;
     btnPrev.style.display = multi ? "flex" : "none";
     btnNext.style.display = multi ? "flex" : "none";
@@ -245,6 +256,8 @@ function setup(node) {
     for (const item of items) {
       const cell = document.createElement("div");
       cell.dataset.name = item.name;
+      cell.dataset.w = item.width || "";
+      cell.dataset.h = item.height || "";
       cell.style.cssText =
         "position:relative;cursor:pointer;border:2px solid transparent;border-radius:5px;" +
         "overflow:hidden;background:#000;";
@@ -264,7 +277,12 @@ function setup(node) {
         "display:none;position:absolute;top:3px;right:3px;width:18px;height:18px;border-radius:50%;" +
         "background:#ffb347;color:#111;font:bold 11px/18px sans-serif;text-align:center;" +
         "align-items:center;justify-content:center;box-shadow:0 0 0 2px rgba(0,0,0,.5);";
-      cell.append(img, label, badge);
+      const res = document.createElement("span");
+      res.className = "jy-res";
+      res.style.cssText =
+        "display:none;position:absolute;left:3px;top:3px;font-size:9px;color:#fff;" +
+        "background:rgba(0,0,0,.62);padding:1px 4px;border-radius:3px;pointer-events:none;";
+      cell.append(img, label, badge, res);
       cell.onclick = () => toggle(item.name);
       grid.appendChild(cell);
     }
