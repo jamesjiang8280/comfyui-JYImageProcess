@@ -48,7 +48,12 @@ function setup(node) {
   const btnFolder = document.createElement("button");
   btnFolder.textContent = "📁 选择文件夹";
   styleButton(btnFolder);
-  header.append(pathLabel, btnFolder);
+
+  const btnRefresh = document.createElement("button");
+  btnRefresh.textContent = "🔄 刷新";
+  styleButton(btnRefresh);
+
+  header.append(pathLabel, btnRefresh, btnFolder);
 
   const tools = document.createElement("div");
   tools.style.cssText = "display:flex;gap:6px;align-items:center;flex:0 0 auto;";
@@ -524,6 +529,16 @@ function setup(node) {
     }
     if (native?.cancelled) return;
     openBrowser();
+  };
+
+  btnRefresh.onclick = async () => {
+    const folder = String(folderWidget.value || "").trim();
+    if (!folder) {
+      status.textContent = "请先选择文件夹";
+      return;
+    }
+    await loadImages();
+    status.textContent = `已刷新：共 ${currentItems.length} 张图片 · 点击多选`;
   };
 
   btnAll.onclick = () => {
