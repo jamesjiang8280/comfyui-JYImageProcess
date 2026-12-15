@@ -13,6 +13,34 @@ const MAX_IMAGES = 20;
 
 const findWidget = (node, name) => node.widgets?.find((w) => w.name === name);
 
+const FAV_KEY = "jy.imageprocess.favoriteFolders.v1";
+const MAX_FAVS = 3;
+
+function loadFavs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(FAV_KEY) || "[]");
+    return Array.isArray(raw)
+      ? raw.filter((f) => f && typeof f.path === "string").slice(0, MAX_FAVS)
+      : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function saveFavs(list) {
+  try {
+    localStorage.setItem(FAV_KEY, JSON.stringify(list.slice(0, MAX_FAVS)));
+  } catch (err) {
+    /* localStorage 不可用时忽略 */
+  }
+}
+
+function favoriteName(path) {
+  const trimmed = String(path || "").replace(/[\\/]+$/, "");
+  const parts = trimmed.split(/[\\/]/);
+  return parts[parts.length - 1] || String(path);
+}
+
 function styleButton(btn) {
   btn.style.cssText =
     "padding:4px 8px;border:1px solid #3a3a3a;border-radius:5px;background:#2a2a2a;" +
@@ -362,10 +390,13 @@ function setup(node) {
     const btnGo = document.createElement("button");
     btnGo.textContent = "转到";
     styleButton(btnGo);
+    const btnFav = document.createElement("button");
+    btnFav.textContent = "⭐ 收藏当前";
+    styleButton(btnFav);
     const btnUp = document.createElement("button");
     btnUp.textContent = "上一级";
     styleButton(btnUp);
-    pathRow.append(pathInput, btnGo, btnUp);
+    pathRow.append(pathInput, btnGo, btnFav, btnUp);
 
     const body = document.createElement("div");
     body.style.cssText = "display:flex;gap:8px;flex:1;min-height:0;padding:0 12px;";
@@ -419,6 +450,26 @@ function setup(node) {
 
     let currentPath = "";
     let parentPath = null;
+    let favs = loadFavs();
+
+    function updateFavButton() {
+      const saved = favs.some((f) => f.path === currentPath);
+      const full = favs.length >= MAX_FAVS;
+      btnFav.textContent = saved ? "★ 已收藏" : "⭐ 收藏当前";
+      btnFav.disabled = saved || full;
+      btnFav.title = saved
+        ? "当前目录已在常用地址中"
+        : full
+          ? "最多 3 个常用地址，请先移除一个"
+          : "把当前目录保存为常用地址";
+    }
+
+    function addFavorite() {
+      if (!currentPath || favs.some((f) => f.path === currentPath) || favs.length >= MAX_FAVS) return;
+      favs.push({ name: favoriteName(currentPath), path: currentPath });
+      saveFavs(favs);
+      nav(currentPath);
+    }
 
     function addRow(text, onClick) {
       const row = document.createElement("div");
@@ -491,6 +542,47 @@ function setup(node) {
         parentPath = data.parent || null;
         pathInput.value = currentPath || "";
         left.innerHTML = "";
+
+        // 常用地址（最多 3 个，localStorage 持久化）
+        const favHdr = document.createElement("div");
+        favHdr.textContent = "⭐ 常用地址";
+        favHdr.style.cssText = "padding:4px 10px;font-size:10px;color:#777;";
+        left.appendChild(favHdr);
+        if (favs.length) {
+          for (const fav of favs) {
+            const row = document.createElement("div");
+            row.style.cssText = "display:flex;align-items:center;border-radius:5px;padding:0 2px 0 0;";
+            row.addEventListener("mouseenter", () => (row.style.background = "#2b2b2b"));
+            row.addEventListener("mouseleave", () => (row.style.background = "transparent"));
+            const name = document.createElement("div");
+            name.textContent = "⭐ " + fav.name;
+            name.title = fav.path;
+            name.style.cssText =
+              "flex:1;padding:6px 4px 6px 10px;font-size:12px;color:#ddd;cursor:pointer;" +
+              "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+            name.onclick = () => nav(fav.path);
+            const del = document.createElement("button");
+            del.textContent = "×";
+            del.title = "移除该常用地址";
+            del.style.cssText =
+              "border:0;background:transparent;color:#888;font-size:14px;line-height:1;" +
+              "cursor:pointer;padding:2px 6px;";
+            del.onclick = (ev) => {
+              ev.stopPropagation();
+              favs = favs.filter((f) => f.path !== fav.path);
+              saveFavs(favs);
+              nav(currentPath);
+            };
+            row.append(name, del);
+            left.appendChild(row);
+          }
+        } else {
+          const hint = document.createElement("div");
+          hint.textContent = "暂无，点击上方「⭐ 收藏当前」添加";
+          hint.style.cssText = "padding:4px 10px 6px;font-size:10px;color:#666;";
+          left.appendChild(hint);
+        }
+
         if ((data.roots || []).length) {
           const hdr = document.createElement("div");
           hdr.textContent = "根目录 / 磁盘";
@@ -505,6 +597,7 @@ function setup(node) {
         for (const name of data.dirs || []) {
           addRow("📁 " + name, () => nav(joinPath(currentPath, name)));
         }
+        updateFavButton();
         if (!left.children.length) {
           const empty = document.createElement("div");
           empty.textContent = "该目录下没有可进入的子文件夹";
@@ -546,6 +639,7 @@ function setup(node) {
       }
     });
     btnGo.onclick = go;
+    btnFav.onclick = addFavorite;
     btnUp.onclick = () => parentPath && nav(parentPath);
     btnCancel.onclick = close;
     btnOk.onclick = () => {
