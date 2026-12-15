@@ -351,13 +351,21 @@ function setup(node) {
 
     const pathRow = document.createElement("div");
     pathRow.style.cssText = "display:flex;gap:6px;align-items:center;padding:8px 12px;";
-    const pathText = document.createElement("div");
-    pathText.style.cssText =
-      "flex:1;font-size:11px;color:#bbb;word-break:break-all;max-height:44px;overflow:auto;";
+    const pathInput = document.createElement("input");
+    pathInput.type = "text";
+    pathInput.placeholder = "输入绝对路径后可回车跳转";
+    pathInput.style.cssText =
+      "flex:1;min-width:0;background:#161616;border:1px solid #3a3a3a;border-radius:6px;" +
+      "padding:5px 8px;font-size:11px;color:#ddd;outline:none;";
+    pathInput.addEventListener("focus", () => (pathInput.style.borderColor = "#5b8cff"));
+    pathInput.addEventListener("blur", () => (pathInput.style.borderColor = "#3a3a3a"));
+    const btnGo = document.createElement("button");
+    btnGo.textContent = "转到";
+    styleButton(btnGo);
     const btnUp = document.createElement("button");
     btnUp.textContent = "上一级";
     styleButton(btnUp);
-    pathRow.append(pathText, btnUp);
+    pathRow.append(pathInput, btnGo, btnUp);
 
     const body = document.createElement("div");
     body.style.cssText = "display:flex;gap:8px;flex:1;min-height:0;padding:0 12px;";
@@ -469,17 +477,27 @@ function setup(node) {
       showPreview(firstUrl, items[0].name);
     }
 
+    function joinPath(base, name) {
+      if (!base) return name;
+      const sep = base.includes("\\") ? "\\" : "/";
+      return base.endsWith("/") || base.endsWith("\\") ? base + name : base + sep + name;
+    }
+
     async function nav(path) {
       try {
         const browseResp = await fetch(`/jy/browse?path=${encodeURIComponent(path || "")}`);
         const data = await browseResp.json().catch(() => ({}));
         currentPath = data.path || "";
         parentPath = data.parent || null;
-        pathText.textContent = currentPath || "（未知路径）";
+        pathInput.value = currentPath || "";
         left.innerHTML = "";
+        for (const root of data.roots || []) {
+          addRow("💾 " + root, () => nav(root));
+        }
+        if (data.home && data.home !== currentPath) addRow("🏠 主目录", () => nav(data.home));
         if (parentPath) addRow(".. 上一级", () => nav(parentPath));
         for (const name of data.dirs || []) {
-          addRow("📁 " + name, () => nav(`${currentPath}/${name}`));
+          addRow("📁 " + name, () => nav(joinPath(currentPath, name)));
         }
         if (!left.children.length) {
           const empty = document.createElement("div");
@@ -511,6 +529,17 @@ function setup(node) {
     }
 
     const close = () => overlay.remove();
+    const go = () => {
+      const p = pathInput.value.trim();
+      if (p) nav(p);
+    };
+    pathInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        go();
+      }
+    });
+    btnGo.onclick = go;
     btnUp.onclick = () => parentPath && nav(parentPath);
     btnCancel.onclick = close;
     btnOk.onclick = () => {
@@ -524,30 +553,7 @@ function setup(node) {
     nav(currentFolder || "");
   }
 
-  btnFolder.onclick = async () => {
-    // Windows 的系统 FolderBrowserDialog 不支持图片预览，直接用内置资源管理器式选择框
-    if (/Windows/i.test(navigator.userAgent || "")) {
-      openBrowser();
-      return;
-    }
-    btnFolder.disabled = true;
-    btnFolder.textContent = "选择中…";
-    let native = null;
-    try {
-      const resp = await fetch("/jy/choose_folder");
-      if (resp.ok) native = await resp.json().catch(() => null);
-    } catch (err) {
-      native = null;
-    }
-    btnFolder.disabled = false;
-    btnFolder.textContent = "📁 选择文件夹";
-    if (native?.path) {
-      setFolder(native.path);
-      return;
-    }
-    if (native?.cancelled) return;
-    openBrowser();
-  };
+  btnFolder.onclick = () => openBrowser();
 
   btnRefresh.onclick = async () => {
     const folder = String(folderWidget.value || "").trim();
