@@ -491,6 +491,12 @@ function setup(node) {
         parentPath = data.parent || null;
         pathInput.value = currentPath || "";
         left.innerHTML = "";
+        if ((data.roots || []).length) {
+          const hdr = document.createElement("div");
+          hdr.textContent = "根目录 / 磁盘";
+          hdr.style.cssText = "padding:4px 10px;font-size:10px;color:#777;";
+          left.appendChild(hdr);
+        }
         for (const root of data.roots || []) {
           addRow("💾 " + root, () => nav(root));
         }

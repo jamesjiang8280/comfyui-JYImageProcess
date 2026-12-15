@@ -30,6 +30,7 @@ import os
 import re
 import json
 import time
+import ctypes
 import asyncio
 import hashlib
 import shutil
@@ -91,6 +92,23 @@ def _make_thumb_bytes(path, size):
         im.thumbnail((size, size), Image.LANCZOS)
         im.save(out, format="JPEG", quality=88)
     return out.read_bytes()
+
+
+def _browse_roots():
+    """本地文件浏览器的根入口：Windows 列出所有逻辑磁盘，其他系统为 /。"""
+    if os.name == "nt":
+        try:
+            mask = ctypes.windll.kernel32.GetLogicalDrives()
+            drives = [f"{chr(65 + i)}:\\" for i in range(26) if mask & (1 << i)]
+            if drives:
+                return drives
+        except Exception:
+            pass
+        return [
+            f"{ch}:\\" for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            if os.path.isdir(f"{ch}:\\")
+        ]
+    return ["/"]
 
 
 def _folder_tree(root, max_depth=4, max_dirs=500):
@@ -972,10 +990,7 @@ if _PROMPT_SERVER is not None:
         except OSError:
             pass
         if os.name == "nt":
-            roots = [
-                f"{ch}:\\" for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-                if os.path.isdir(f"{ch}:\\")
-            ]
+            roots = _browse_roots()
         else:
             roots = ["/"]
         parent = os.path.dirname(path)
