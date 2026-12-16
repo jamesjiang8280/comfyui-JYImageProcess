@@ -849,8 +849,7 @@ class ImageSaveJPG:
         ext = "jpg"
         do_optimize = (optimize == "true")
         counter = _next_counter(save_dir, filename_prefix, delimiter, ext)
-        results = []
-
+        saved_texts = []
         for batch_number, image in enumerate(images):
             arr = 255.0 * image.cpu().numpy()
             img = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
@@ -884,16 +883,12 @@ class ImageSaveJPG:
                     "[Image Save JPG] 保存失败: %s，原因: %s" % (full_path, e)
                 )
 
-            results.append({
-                "filename": file_name,
-                "subfolder": sub,
-                "type": self.type,
-            })
+            saved_texts.append("%s保存成功\n保存位置：%s" % (file_name, full_path))
 
             if overwrite != "true":
                 counter += 1
 
-        return {"ui": {"images": results}, "result": (images,)}
+        return {"ui": {"text": saved_texts}, "result": (images,)}
 
 
 # ============================================================================

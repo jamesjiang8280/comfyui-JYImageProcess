@@ -105,7 +105,7 @@
 
 ## 4. 图像保存 JPG（ImageSaveJPG）
 
-保存为 JPG，可按日期自动建立子文件夹，输出目录跟随 ComfyUI 配置。
+保存为 JPG，可按日期自动建立子文件夹，输出目录跟随 ComfyUI 配置。保存后节点上显示保存结果文本（`xxxx.jpg保存成功`，换行 `保存位置：...`），不显示图片预览。
 
 | 参数 | 类型 | 默认 | 说明 |
 |---|---|---|---|
@@ -126,15 +126,16 @@
 
 ## 安装
 
-1. 将整个 `JYImageProcess` 文件夹放入 ComfyUI 的 `custom_nodes` 目录：
+1. 将整个文件夹放入 ComfyUI 的 `custom_nodes` 目录：
 
 ```
-ComfyUI/custom_nodes/JYImageProcess/
+ComfyUI/custom_nodes/comfyui-JYImageProcess/
 ├── __init__.py
 ├── web/
 │   └── js/
 │       ├── jy_video_frames.js
-│       └── jy_image_loader.js
+│       ├── jy_image_loader.js
+│       └── jy_image_save.js
 └── README.md
 ```
 
