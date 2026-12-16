@@ -8,6 +8,7 @@
 | JY 视频取帧参考 | `JYVideoFrames` | `JYImageProcess/图像` |
 | JY 扩图板 | `JYOutpaintPad` | `JYImageProcess/图像` |
 | 图像保存 JPG | `ImageSaveJPG` | `image` |
+| JY 图片按比例缩放 | `JYimageScaleByRatio` | `JYImageProcess/图像` |
 
 ---
 
@@ -121,6 +122,38 @@
 | `embed_workflow` | COMBO | `true` | 是否把 prompt / 工作流写入 JPEG EXIF |
 
 输出 `images`（原样透传输入图像）。
+
+---
+
+## 5. JY 图片按比例缩放（JYimageScaleByRatio）
+
+与 LayerStyle 的 `LayerUtility: ImageScaleByAspectRatio V2` 功能一致：按宽高比或自定义比例计算目标尺寸，并用 letterbox / crop / fill 适配图像与遮罩。
+
+### 输入
+
+| 参数 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `aspect_ratio` | COMBO | `original` | `original` / `custom` / `1:1` / `3:2` / `4:3` / `16:9` / `2:3` / `3:4` / `9:16` |
+| `proportional_width` | INT | 1 | `aspect_ratio=custom` 时的比例宽 |
+| `proportional_height` | INT | 1 | `aspect_ratio=custom` 时的比例高 |
+| `fit` | COMBO | `letterbox` | `letterbox` 留边 / `crop` 裁剪 / `fill` 拉伸 |
+| `method` | COMBO | `lanczos` | 插值算法：lanczos / bicubic / hamming / bilinear / box / nearest |
+| `round_to_multiple` | COMBO | `8` | 目标宽高向上取整到该倍数；`None` 不取整 |
+| `scale_to_side` | COMBO | `None` | 按 `longest` / `shortest` / `width` / `height` / `total_pixel(kilo pixel)` 或 `None`（保持原始边长）确定尺寸 |
+| `scale_to_length` | INT | 1024 | 上述基准长度（total_pixel 模式下为千像素） |
+| `background_color` | STRING | `#000000` | letterbox 留边颜色 |
+| `image`（可选） | IMAGE | — | 输入图像（可批量） |
+| `mask`（可选） | MASK | — | 输入遮罩，随图像同尺寸缩放 |
+
+### 输出
+
+| 输出 | 类型 | 说明 |
+|---|---|---|
+| `image` | IMAGE | 缩放 / 适配后的图像（可批量） |
+| `mask` | MASK | 缩放后的遮罩；未输入 mask 时为 None |
+| `original_size` | BOX | 原始尺寸 `[宽, 高]` |
+| `width` | INT | 目标宽度 |
+| `height` | INT | 目标高度 |
 
 ---
 

@@ -23,12 +23,17 @@ ComfyUI 自定义节点集合，包含：
    - 默认保存为 JPG，可配置质量 / DPI / 优化
    - 支持按日期自动建立子文件夹
 
+5. JY 图片按比例缩放（JYimageScaleByRatio）
+   - 与 LayerUtility: ImageScaleByAspectRatio V2 功能一致
+   - 支持按宽高比 / 自定义比例缩放、letterbox / crop / fill
+
 作者：为本机 ComfyUI 工作流定制
 """
 
 import os
 import re
 import json
+import math
 import time
 import ctypes
 import asyncio
@@ -892,6 +897,232 @@ class ImageSaveJPG:
 
 
 # ============================================================================
+# 节点：ImageScaleByRatio（与 LayerUtility: ImageScaleByAspectRatio V2 功能一致）
+# ============================================================================
+
+def _scale_tensor_to_pil(t_image: torch.Tensor) -> Image.Image:
+    if t_image.dtype != torch.float32:
+        t_image = t_image.float()
+    return Image.fromarray(
+        np.clip(255.0 * t_image.cpu().numpy().squeeze(), 0, 255).astype(np.uint8)
+    )
+
+
+def _scale_pil_to_tensor(image: Image.Image) -> torch.Tensor:
+    return torch.from_numpy(np.array(image).astype(np.float32) / 255.0).unsqueeze(0)
+
+
+def _scale_image_to_mask(image: Image.Image) -> torch.Tensor:
+    if image.mode != "L":
+        image = image.convert("RGB").split()[0]
+    return torch.from_numpy(np.array(image).astype(np.float32) / 255.0).unsqueeze(0)
+
+
+def _scale_valid_mask(tensor: torch.Tensor) -> bool:
+    return not bool(torch.all(tensor == 0).item())
+
+
+def _scale_round_up(number: int, multiple: int) -> int:
+    remainder = number % multiple
+    if remainder == 0:
+        return number
+    return ((number + multiple - 1) // multiple) * multiple
+
+
+def _scale_fit_resize(image, target_width, target_height, fit, sampler, background_color="#000000"):
+    image = image.convert("RGB")
+    orig_width, orig_height = image.size
+    if fit == "letterbox":
+        if orig_width / orig_height > target_width / target_height:
+            fit_width = target_width
+            fit_height = int(target_width / orig_width * orig_height)
+        else:
+            fit_height = target_height
+            fit_width = int(target_height / orig_height * orig_width)
+        fit_image = image.resize((fit_width, fit_height), sampler)
+        ret_image = Image.new("RGB", (target_width, target_height), color=background_color)
+        ret_image.paste(
+            fit_image,
+            ((target_width - fit_width) // 2, (target_height - fit_height) // 2),
+        )
+    elif fit == "crop":
+        if orig_width / orig_height > target_width / target_height:
+            fit_width = int(orig_height * target_width / target_height)
+            fit_image = image.crop((
+                (orig_width - fit_width) // 2, 0,
+                (orig_width - fit_width) // 2 + fit_width, orig_height,
+            ))
+        else:
+            fit_height = int(orig_width * target_height / target_width)
+            fit_image = image.crop((
+                0, (orig_height - fit_height) // 2,
+                orig_width, (orig_height - fit_height) // 2 + fit_height,
+            ))
+        ret_image = fit_image.resize((target_width, target_height), sampler)
+    else:
+        ret_image = image.resize((target_width, target_height), sampler)
+    return ret_image
+
+
+class JYImageScaleByRatio:
+    """按指定宽高比缩放图像，支持 letterbox / crop / fill 与按边/总像素定尺寸。"""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "aspect_ratio": (
+                    ["original", "custom", "1:1", "3:2", "4:3", "16:9", "2:3", "3:4", "9:16"],),
+                "proportional_width": ("INT", {"default": 1, "min": 1, "max": 1e8, "step": 1}),
+                "proportional_height": ("INT", {"default": 1, "min": 1, "max": 1e8, "step": 1}),
+                "fit": (["letterbox", "crop", "fill"],),
+                "method": (
+                    ["lanczos", "bicubic", "hamming", "bilinear", "box", "nearest"],),
+                "round_to_multiple": (
+                    ["8", "16", "32", "64", "128", "256", "512", "None"],),
+                "scale_to_side": (
+                    ["None", "longest", "shortest", "width", "height",
+                     "total_pixel(kilo pixel)"],),
+                "scale_to_length": ("INT", {"default": 1024, "min": 4, "max": 1e8, "step": 1}),
+                "background_color": ("STRING", {"default": "#000000"}),
+            },
+            "optional": {
+                "image": ("IMAGE",),
+                "mask": ("MASK",),
+            },
+        }
+
+    RETURN_TYPES = ("IMAGE", "MASK", "BOX", "INT", "INT")
+    RETURN_NAMES = ("image", "mask", "original_size", "width", "height")
+    FUNCTION = "image_scale_by_aspect_ratio"
+    CATEGORY = "JYImageProcess/图像"
+
+    def image_scale_by_aspect_ratio(self, aspect_ratio, proportional_width, proportional_height,
+                                    fit, method, round_to_multiple, scale_to_side,
+                                    scale_to_length, background_color, image=None, mask=None):
+        orig_images = []
+        orig_masks = []
+        orig_width = 0
+        orig_height = 0
+        if image is not None:
+            for i in image:
+                orig_images.append(torch.unsqueeze(i, 0))
+            orig_width, orig_height = _scale_tensor_to_pil(orig_images[0]).size
+        if mask is not None:
+            if mask.dim() == 2:
+                mask = torch.unsqueeze(mask, 0)
+            for m in mask:
+                m = torch.unsqueeze(m, 0)
+                if not _scale_valid_mask(m) and m.shape == torch.Size([1, 64, 64]):
+                    continue
+                orig_masks.append(m)
+            if orig_masks:
+                _width, _height = _scale_tensor_to_pil(orig_masks[0]).size
+                if (orig_width > 0 and orig_width != _width) or (orig_height > 0 and orig_height != _height):
+                    return (None, None, None, 0, 0)
+                if orig_width + orig_height == 0:
+                    orig_width, orig_height = _width, _height
+        if orig_width + orig_height == 0:
+            return (None, None, None, 0, 0)
+
+        if aspect_ratio == "original":
+            ratio = orig_width / orig_height
+        elif aspect_ratio == "custom":
+            ratio = proportional_width / proportional_height
+        else:
+            s = aspect_ratio.split(":")
+            ratio = int(s[0]) / int(s[1])
+
+        if ratio > 1:
+            if scale_to_side == "longest":
+                target_width = scale_to_length
+                target_height = int(target_width / ratio)
+            elif scale_to_side == "shortest":
+                target_height = scale_to_length
+                target_width = int(target_height * ratio)
+            elif scale_to_side == "width":
+                target_width = scale_to_length
+                target_height = int(target_width / ratio)
+            elif scale_to_side == "height":
+                target_height = scale_to_length
+                target_width = int(target_height * ratio)
+            elif scale_to_side == "total_pixel(kilo pixel)":
+                target_width = math.sqrt(ratio * scale_to_length * 1000)
+                target_height = target_width / ratio
+                target_width = int(target_width)
+                target_height = int(target_height)
+            else:
+                target_width = orig_width
+                target_height = int(target_width / ratio)
+        else:
+            if scale_to_side == "longest":
+                target_height = scale_to_length
+                target_width = int(target_height * ratio)
+            elif scale_to_side == "shortest":
+                target_width = scale_to_length
+                target_height = int(target_width / ratio)
+            elif scale_to_side == "width":
+                target_width = scale_to_length
+                target_height = int(target_width / ratio)
+            elif scale_to_side == "height":
+                target_height = scale_to_length
+                target_width = int(target_height * ratio)
+            elif scale_to_side == "total_pixel(kilo pixel)":
+                target_width = math.sqrt(ratio * scale_to_length * 1000)
+                target_height = target_width / ratio
+                target_width = int(target_width)
+                target_height = int(target_height)
+            else:
+                target_height = orig_height
+                target_width = int(target_height * ratio)
+
+        if round_to_multiple != "None":
+            multiple = int(round_to_multiple)
+            target_width = _scale_round_up(target_width, multiple)
+            target_height = _scale_round_up(target_height, multiple)
+
+        resize_sampler = Image.LANCZOS
+        if method == "bicubic":
+            resize_sampler = Image.BICUBIC
+        elif method == "hamming":
+            resize_sampler = Image.HAMMING
+        elif method == "bilinear":
+            resize_sampler = Image.BILINEAR
+        elif method == "box":
+            resize_sampler = Image.BOX
+        elif method == "nearest":
+            resize_sampler = Image.NEAREST
+
+        ret_images = []
+        ret_masks = []
+        if orig_images:
+            for i in orig_images:
+                _image = _scale_tensor_to_pil(i).convert("RGB")
+                _image = _scale_fit_resize(
+                    _image, target_width, target_height, fit, resize_sampler, background_color
+                )
+                ret_images.append(_scale_pil_to_tensor(_image))
+        if orig_masks:
+            for m in orig_masks:
+                _mask = _scale_tensor_to_pil(m).convert("L")
+                _mask = _scale_fit_resize(
+                    _mask, target_width, target_height, fit, resize_sampler
+                ).convert("L")
+                ret_masks.append(_scale_image_to_mask(_mask))
+
+        if ret_images and ret_masks:
+            return (torch.cat(ret_images, dim=0), torch.cat(ret_masks, dim=0),
+                    [orig_width, orig_height], target_width, target_height)
+        if ret_images:
+            return (torch.cat(ret_images, dim=0), None,
+                    [orig_width, orig_height], target_width, target_height)
+        if ret_masks:
+            return (None, torch.cat(ret_masks, dim=0),
+                    [orig_width, orig_height], target_width, target_height)
+        return (None, None, None, 0, 0)
+
+
+# ============================================================================
 # HTTP 接口：视频预览代理
 # ============================================================================
 
@@ -1080,6 +1311,7 @@ NODE_CLASS_MAPPINGS = {
     "JYVideoFrames": JYVideoFrames,
     "JYOutpaintPad": JYOutpaintPad,
     "ImageSaveJPG": ImageSaveJPG,
+    "JYimageScaleByRatio": JYImageScaleByRatio,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -1087,6 +1319,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "JYVideoFrames": "JY 视频取帧参考",
     "JYOutpaintPad": "JY 扩图板",
     "ImageSaveJPG": "图像保存 JPG",
+    "JYimageScaleByRatio": "JY 图片按比例缩放",
 }
 
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS"]
