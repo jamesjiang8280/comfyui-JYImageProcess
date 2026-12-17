@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-JYImageProcess
+JYMediaProcess
 ==============
 
-ComfyUI 自定义节点集合，包含：
+ComfyUI 自定义节点集合（版本 0.1.2），包含：
 
 1. JY 文件夹图片加载器（JYLoadImageFromFolder）
    - 选择文件夹后可多选图片，每选中一张输出一个 IMAGE
@@ -38,6 +38,8 @@ ComfyUI 自定义节点集合，包含：
 
 作者：为本机 ComfyUI 工作流定制
 """
+
+__version__ = "0.1.2"
 
 import os
 import re

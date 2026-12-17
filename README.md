@@ -1,15 +1,20 @@
 # JYMediaProcess — ComfyUI 自定义节点集合
 
-本仓库包含以下 ComfyUI 节点（分类：`JYMediaProcess/图像`、`JYMediaProcess/视频`、`JYMediaProcess/音频` 与 `image`）：
+版本：**0.1.2** · 仓库：https://github.com/jamesjiang8280/comfyui-JYMediaProcess
+
+本仓库包含以下 ComfyUI 节点（分类：`JYImageProcess/图像`、`JYImageProcess/视频`、`JYImageProcess/音频` 与 `image`）。节点分类前缀沿用 `JYImageProcess`，与本地代码注册一致，便于已有工作流与节点收藏继续使用：
 
 | 节点 | 注册 ID | 分类 |
 |---|---|---|
-| JY 文件夹图片加载器 | `JYLoadImageFromFolder` | `JYMediaProcess/图像` |
-| JY 视频取帧参考 | `JYVideoFrames` | `JYMediaProcess/图像` |
-| JY 扩图板 | `JYOutpaintPad` | `JYMediaProcess/图像` |
+| JY 文件夹图片加载器 | `JYLoadImageFromFolder` | `JYImageProcess/图像` |
+| JY 视频取帧参考 | `JYVideoFrames` | `JYImageProcess/图像` |
+| JY 扩图板 | `JYOutpaintPad` | `JYImageProcess/图像` |
 | 图像保存 JPG | `ImageSaveJPG` | `image` |
-| JY 图片按比例缩放 | `JYimageScaleByRatio` | `JYMediaProcess/图像` |
-| JY 音频区间裁剪（分轨） | `JYAudioCrop` | `JYMediaProcess/音频` |
+| JY 图片按比例缩放 | `JYimageScaleByRatio` | `JYImageProcess/图像` |
+| JY 加载视频 | `JY_LoadVideo` | `JYImageProcess/视频` |
+| JY 加载视频 FFmpeg | `JY_LoadVideoFFmpeg` | `JYImageProcess/视频` |
+| Video Info JY | `Video_Info_JY` | `JYImageProcess/视频` |
+| JY 音频区间裁剪（分轨） | `JYAudioCrop` | `JYImageProcess/音频` |
 
 ---
 
@@ -167,7 +172,7 @@
 | `JY_LoadVideo` | opencv | IMAGE / frame_count / audio / video_info |
 | `JY_LoadVideoFFmpeg` | ffmpeg | IMAGE / mask / audio / video_info |
 
-`JY_LoadVideo` 使用 `skip_first_frames` + `select_every_nth` 跳帧/抽帧；`JY_LoadVideoFFmpeg` 使用 `start_time` 按秒定位，能解 webm / HEVC 等非常规编码，并额外输出 alpha 蒙版（无 alpha 的素材给 64×64 全 0 蒙版）。
+`JY_LoadVideo` 使用 `skip_first_frames` + `select_every_nth` 跳帧/抽帧；`JY_LoadVideoFFmpeg` 使用 `start_time` 按秒定位，能解 webm / HEVC 等非常规编码，并额外输出 alpha 蒙版（`mask = 1 - alpha`；无 alpha 的素材给 64×64 全 0 蒙版）。
 
 公共参数：`force_rate`（0=保持源帧率）、`custom_width` / `custom_height`（0=按源尺寸，只填一边会等比推算）、`frame_load_cap`（0=全部）、`format`（None / AnimateDiff / Mochi / LTXV / Hunyuan / Cosmos / Wan / H3，决定宽高对齐粒度与帧数整除要求）。
 
@@ -183,7 +188,7 @@ HEVC/H.265 等浏览器不支持的编码会经 `/jy/video_proxy` 自动转成 H
 
 ## 7. Video Info JY（Video_Info_JY）
 
-功能与 VHS 的 `Video Info` 一致：接收加载节点的 `video_info`，输出 10 个数值——`source_fps` / `source_frame_count` / `source_duration` / `source_width` / `source_height` 描述原片，`loaded_fps` / `loaded_frame_count` / `loaded_duration` / `loaded_width` / `loaded_height` 描述实际载入（经过缩放、限帧、重采样）后的结果。
+功能与 VHS 的 `Video Info` 一致：接收加载节点的 `video_info`，输出 10 个数值——`source_fps🟨` / `source_frame_count🟨` / `source_duration🟨` / `source_width🟨` / `source_height🟨` 描述原片，`loaded_fps🟦` / `loaded_frame_count🟦` / `loaded_duration🟦` / `loaded_width🟦` / `loaded_height🟦` 描述实际载入（经过缩放、限帧、重采样）后的结果。
 
 > 连线类型仍沿用 `VHS_VIDEOINFO`，方便与旧工作流衔接。
 
@@ -191,7 +196,7 @@ HEVC/H.265 等浏览器不支持的编码会经 `/jy/video_proxy` 自动转成 H
 
 ## 8. JY 音频区间裁剪（JYAudioCrop）
 
-把分轨音频（`FL Audio Separation` 等节点的 bass / drums / other / vocals 输出）按**统一时间区间**裁剪，一次拿到该段落的每条分轨，以及去掉人声的伴奏。用于「整首歌先分轨、再按镜头取某一段」的流程。
+把分轨音频（`FL Audio Separation` 等节点的 bass / drums / others / vocals 输出）按**统一时间区间**裁剪，一次拿到该段落的每条分轨，以及去掉人声的伴奏。用于「整首歌先分轨、再按镜头取某一段」的流程。
 
 ### 输入
 
@@ -242,7 +247,8 @@ ComfyUI/custom_nodes/comfyui-JYMediaProcess/
 │       ├── jy_load_video.js
 │       ├── jy_image_loader.js
 │       └── jy_image_save.js
-└── README.md
+├── README.md
+└── .gitignore
 ```
 
 2. 重启 ComfyUI。
@@ -254,3 +260,9 @@ ComfyUI/custom_nodes/comfyui-JYMediaProcess/
 - `PyAV`（`av`，视频取帧使用；ComfyUI 通常已自带）
 - `opencv-python`（`JY_LoadVideo` 解码使用）
 - `imageio-ffmpeg` 或系统 `ffmpeg`（`JY_LoadVideoFFmpeg` 解码、音轨抽取与预览转码使用；也可用 `JY_FORCE_FFMPEG_PATH` 指定路径）
+- `psutil`（可选，`JY_LoadVideo` 读取可用内存做帧数保护；未安装时不做内存限制）
+
+## 版本记录
+
+- **0.1.2**：仓库更名为 `comfyui-JYMediaProcess`；README 按本地节点代码重新整理，补齐视频加载 / 视频信息 / 音频裁剪节点说明
+- **0.1.1**：新增视频加载节点与音频区间裁剪节点
