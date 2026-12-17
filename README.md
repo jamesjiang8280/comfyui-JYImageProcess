@@ -1,6 +1,6 @@
 # JYImageProcess — ComfyUI 自定义节点集合
 
-本仓库包含以下 ComfyUI 节点（分类：`JYImageProcess/图像` 与 `image`）：
+本仓库包含以下 ComfyUI 节点（分类：`JYImageProcess/图像`、`JYImageProcess/视频`、`JYImageProcess/音频` 与 `image`）：
 
 | 节点 | 注册 ID | 分类 |
 |---|---|---|
@@ -9,6 +9,7 @@
 | JY 扩图板 | `JYOutpaintPad` | `JYImageProcess/图像` |
 | 图像保存 JPG | `ImageSaveJPG` | `image` |
 | JY 图片按比例缩放 | `JYimageScaleByRatio` | `JYImageProcess/图像` |
+| JY 音频区间裁剪（分轨） | `JYAudioCrop` | `JYImageProcess/音频` |
 
 ---
 
@@ -157,6 +158,75 @@
 
 ---
 
+## 6. JY 加载视频 / JY 加载视频 FFmpeg（JY_LoadVideo / JY_LoadVideoFFmpeg）
+
+从 ComfyUI-VideoHelperSuite 提取并本地化，**视频来源与预览方式与「JY 视频取帧参考」完全一致**：`video` 是 ComfyUI `input` 目录的视频下拉框，节点内自带上传按钮、列表刷新与播放器预览。
+
+| 节点 | 解码器 | 输出 |
+|---|---|---|
+| `JY_LoadVideo` | opencv | IMAGE / frame_count / audio / video_info |
+| `JY_LoadVideoFFmpeg` | ffmpeg | IMAGE / mask / audio / video_info |
+
+`JY_LoadVideo` 使用 `skip_first_frames` + `select_every_nth` 跳帧/抽帧；`JY_LoadVideoFFmpeg` 使用 `start_time` 按秒定位，能解 webm / HEVC 等非常规编码，并额外输出 alpha 蒙版（无 alpha 的素材给 64×64 全 0 蒙版）。
+
+公共参数：`force_rate`（0=保持源帧率）、`custom_width` / `custom_height`（0=按源尺寸，只填一边会等比推算）、`frame_load_cap`（0=全部）、`format`（None / AnimateDiff / Mochi / LTXV / Hunyuan / Cosmos / Wan / H3，决定宽高对齐粒度与帧数整除要求）。
+
+节点内预览区与「JY 视频取帧参考」同款：播放器 + 时间轴（蓝条=本次会载入的片段、白线=播放头、两端标注 `0.00s` / 总时长）+ 按钮行 `上传视频` / `刷新列表` / `▶ 播放片段` / `＋ 设为起点` / `清空` + 状态行（时长·分辨率·帧率·总帧数）。
+
+- `上传视频`：走 `/upload/image` 落在 input 目录并自动填入下拉框
+- `刷新列表`：走 `/jy/video_list`
+- `▶ 播放片段`：只播放蓝色区间（`start_time` + `duration`，或 `skip_first_frames` + `frame_load_cap`），再点一次暂停
+- `＋ 设为起点`：把当前播放位置写进参数——FFmpeg 版写 `start_time`（秒），opencv 版写 `skip_first_frames`（帧）
+- `清空`：起点归零
+
+HEVC/H.265 等浏览器不支持的编码会经 `/jy/video_proxy` 自动转成 H.264 预览；时间轴区间由 `/jy/video_meta`（PyAV 读 fps / 帧数 / 时长）计算。
+
+## 7. Video Info JY（Video_Info_JY）
+
+功能与 VHS 的 `Video Info` 一致：接收加载节点的 `video_info`，输出 10 个数值——`source_fps` / `source_frame_count` / `source_duration` / `source_width` / `source_height` 描述原片，`loaded_fps` / `loaded_frame_count` / `loaded_duration` / `loaded_width` / `loaded_height` 描述实际载入（经过缩放、限帧、重采样）后的结果。
+
+> 连线类型仍沿用 `VHS_VIDEOINFO`，方便与旧工作流衔接。
+
+---
+
+## 8. JY 音频区间裁剪（JYAudioCrop）
+
+把分轨音频（`FL Audio Separation` 等节点的 bass / drums / other / vocals 输出）按**统一时间区间**裁剪，一次拿到该段落的每条分轨，以及去掉人声的伴奏。用于「整首歌先分轨、再按镜头取某一段」的流程。
+
+### 输入
+
+四路音频都是**可选**的，接哪几路就裁哪几路（至少接一路）；未连接的分轨输出等长静音。
+
+| 参数 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `start_time` | FLOAT | 0.0 | 区间起点（秒） |
+| `end_time` | FLOAT | 0.0 | 区间终点（秒）；`0` = 到音频结尾，超出时长自动截断到结尾 |
+| `fade_ms` | FLOAT | 0.0 | 两端淡入淡出（毫秒）；`0` 为原样裁剪，`5~20` 可消除切点爆音 |
+| `bass`（可选） | AUDIO | — | 贝斯分轨 |
+| `drums`（可选） | AUDIO | — | 鼓分轨 |
+| `others`（可选） | AUDIO | — | 其他乐器分轨 |
+| `vocals`（可选） | AUDIO | — | 人声分轨 |
+
+### 输出
+
+| 输出 | 类型 | 说明 |
+|---|---|---|
+| `bass` | AUDIO | 裁剪后的贝斯 |
+| `drums` | AUDIO | 裁剪后的鼓 |
+| `others` | AUDIO | 裁剪后的其他乐器 |
+| `vocals` | AUDIO | 裁剪后的人声 |
+| `instrumental` | AUDIO | `bass + drums + others` 直接相加，即去掉人声的伴奏 |
+
+### 说明
+
+- **采样率 / 声道自动对齐**：以第一路接上的分轨（bass → drums → others → vocals 的顺序）为参考，其余分轨自动线性重采样、单声道升混或降为单声道，保证五路输出时长完全一致
+- 伴奏是三条分轨的**直接相加**，不做归一化与限幅——分轨本身相加即还原原始混音，音量关系不会被打乱
+- 输出继承输入的批次维度；`waveform` 一律为 `float32`，格式与 ComfyUI 原生 AUDIO 一致（`{"waveform": (B, C, N), "sample_rate": int}`）
+- 区间无效（反相、整体超出时长）或一路都没接时直接报错，并在控制台打印实际裁剪窗口与参与的分轨
+- 淡入淡出在拷贝出的新张量上处理，不会修改输入的音频数据
+
+---
+
 ## 安装
 
 1. 将整个文件夹放入 ComfyUI 的 `custom_nodes` 目录：
@@ -164,9 +234,12 @@
 ```
 ComfyUI/custom_nodes/comfyui-JYImageProcess/
 ├── __init__.py
+├── jy_video_nodes.py
+├── jy_audio_nodes.py
 ├── web/
 │   └── js/
 │       ├── jy_video_frames.js
+│       ├── jy_load_video.js
 │       ├── jy_image_loader.js
 │       └── jy_image_save.js
 └── README.md
@@ -179,4 +252,5 @@ ComfyUI/custom_nodes/comfyui-JYImageProcess/
 - ComfyUI（Python 3.10+）
 - `numpy`、`Pillow`、`torch`（ComfyUI 环境自带）
 - `PyAV`（`av`，视频取帧使用；ComfyUI 通常已自带）
-- `ffmpeg`（可选，仅用于 HEVC/H.265 等不兼容编码的视频预览转码）
+- `opencv-python`（`JY_LoadVideo` 解码使用）
+- `imageio-ffmpeg` 或系统 `ffmpeg`（`JY_LoadVideoFFmpeg` 解码、音轨抽取与预览转码使用；也可用 `JY_FORCE_FFMPEG_PATH` 指定路径）

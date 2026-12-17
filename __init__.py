@@ -27,11 +27,21 @@ ComfyUI 自定义节点集合，包含：
    - 与 LayerUtility: ImageScaleByAspectRatio V2 功能一致
    - 支持按宽高比 / 自定义比例缩放、letterbox / crop / fill
 
+6. JY 加载视频 / JY 加载视频 FFmpeg（JY_LoadVideo / JY_LoadVideoFFmpeg）
+   - 从 ComfyUI-VideoHelperSuite 提取并本地化，上传与预览方式同「JY 视频取帧参考」
+   - 前者 opencv 解码，后者 ffmpeg 解码并额外输出 alpha 蒙版
+   - Video Info JY（Video_Info_JY）读取 video_info，输出源视频与实际载入参数
+
+7. JY 音频区间裁剪（JYAudioCrop，见 jy_audio_nodes.py）
+   - 接收 bass / drums / others / vocals 分轨，按统一时间区间裁剪
+   - 分别输出四条裁剪后的分轨，以及去掉人声的伴奏（bass + drums + others）
+
 作者：为本机 ComfyUI 工作流定制
 """
 
 import os
 import re
+import sys
 import json
 import math
 import time
@@ -1321,6 +1331,54 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "ImageSaveJPG": "图像保存 JPG",
     "JYimageScaleByRatio": "JY 图片按比例缩放",
 }
+
+# ----------------------------------------------------------------------------
+# 视频加载节点放在独立模块里，用显式加载而不是相对导入：
+# 不同 ComfyUI 版本给自定义节点包的 __package__ 不一致，相对导入可能失效。
+# ----------------------------------------------------------------------------
+
+def _register_video_nodes():
+    import importlib.util as _ilu
+
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jy_video_nodes.py")
+    if not os.path.isfile(path):
+        _say("未找到 jy_video_nodes.py，跳过视频加载节点注册")
+        return
+    spec = _ilu.spec_from_file_location("jyimageprocess_video_nodes", path)
+    module = _ilu.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    NODE_CLASS_MAPPINGS.update(module.JY_VIDEO_NODE_CLASSES)
+    NODE_DISPLAY_NAME_MAPPINGS.update(module.JY_VIDEO_NODE_DISPLAY_NAMES)
+
+
+try:
+    _register_video_nodes()
+except Exception as exc:  # 视频节点失败不影响其余节点
+    _say(f"视频加载节点注册失败：{exc}")
+
+
+def _register_audio_nodes():
+    """音频节点同样放在独立模块里，理由同上。"""
+    import importlib.util as _ilu
+
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jy_audio_nodes.py")
+    if not os.path.isfile(path):
+        _say("未找到 jy_audio_nodes.py，跳过音频节点注册")
+        return
+    spec = _ilu.spec_from_file_location("jyimageprocess_audio_nodes", path)
+    module = _ilu.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    NODE_CLASS_MAPPINGS.update(module.JY_AUDIO_NODE_CLASSES)
+    NODE_DISPLAY_NAME_MAPPINGS.update(module.JY_AUDIO_NODE_DISPLAY_NAMES)
+
+
+try:
+    _register_audio_nodes()
+except Exception as exc:  # 音频节点失败不影响其余节点
+    _say(f"音频节点注册失败：{exc}")
+
 
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS"]
 
