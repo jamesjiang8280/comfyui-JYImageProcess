@@ -1,15 +1,15 @@
-# JYImageProcess — ComfyUI 自定义节点集合
+# JYMediaProcess — ComfyUI 自定义节点集合
 
-本仓库包含以下 ComfyUI 节点（分类：`JYImageProcess/图像`、`JYImageProcess/视频`、`JYImageProcess/音频` 与 `image`）：
+本仓库包含以下 ComfyUI 节点（分类：`JYMediaProcess/图像`、`JYMediaProcess/视频`、`JYMediaProcess/音频` 与 `image`）：
 
 | 节点 | 注册 ID | 分类 |
 |---|---|---|
-| JY 文件夹图片加载器 | `JYLoadImageFromFolder` | `JYImageProcess/图像` |
-| JY 视频取帧参考 | `JYVideoFrames` | `JYImageProcess/图像` |
-| JY 扩图板 | `JYOutpaintPad` | `JYImageProcess/图像` |
+| JY 文件夹图片加载器 | `JYLoadImageFromFolder` | `JYMediaProcess/图像` |
+| JY 视频取帧参考 | `JYVideoFrames` | `JYMediaProcess/图像` |
+| JY 扩图板 | `JYOutpaintPad` | `JYMediaProcess/图像` |
 | 图像保存 JPG | `ImageSaveJPG` | `image` |
-| JY 图片按比例缩放 | `JYimageScaleByRatio` | `JYImageProcess/图像` |
-| JY 音频区间裁剪（分轨） | `JYAudioCrop` | `JYImageProcess/音频` |
+| JY 图片按比例缩放 | `JYimageScaleByRatio` | `JYMediaProcess/图像` |
+| JY 音频区间裁剪（分轨） | `JYAudioCrop` | `JYMediaProcess/音频` |
 
 ---
 
@@ -232,7 +232,7 @@ HEVC/H.265 等浏览器不支持的编码会经 `/jy/video_proxy` 自动转成 H
 1. 将整个文件夹放入 ComfyUI 的 `custom_nodes` 目录：
 
 ```
-ComfyUI/custom_nodes/comfyui-JYImageProcess/
+ComfyUI/custom_nodes/comfyui-JYMediaProcess/
 ├── __init__.py
 ├── jy_video_nodes.py
 ├── jy_audio_nodes.py
