@@ -1,6 +1,6 @@
 # JYMediaProcess — ComfyUI 自定义节点集合
 
-版本：**0.1.2** · 仓库：https://github.com/jamesjiang8280/comfyui-JYMediaProcess
+版本：**0.1.4** · 仓库：https://github.com/jamesjiang8280/comfyui-JYMediaProcess
 
 本仓库包含以下 ComfyUI 节点（分类：`JYImageProcess/图像`、`JYImageProcess/视频`、`JYImageProcess/音频` 与 `image`）。节点分类前缀沿用 `JYImageProcess`，与本地代码注册一致，便于已有工作流与节点收藏继续使用：
 
@@ -14,7 +14,7 @@
 | JY 加载视频 | `JY_LoadVideo` | `JYImageProcess/视频` |
 | JY 加载视频 FFmpeg | `JY_LoadVideoFFmpeg` | `JYImageProcess/视频` |
 | Video Info JY | `Video_Info_JY` | `JYImageProcess/视频` |
-| JY 音频区间裁剪（分轨） | `JYAudioCrop` | `JYImageProcess/音频` |
+| JY 音频分离裁剪 | `JYAudioCrop` | `JYImageProcess/音频` |
 
 ---
 
@@ -194,23 +194,32 @@ HEVC/H.265 等浏览器不支持的编码会经 `/jy/video_proxy` 自动转成 H
 
 ---
 
-## 8. JY 音频区间裁剪（JYAudioCrop）
+## 8. JY 音频分离裁剪（JYAudioCrop）
 
-把分轨音频（`FL Audio Separation` 等节点的 bass / drums / others / vocals 输出）按**统一时间区间**裁剪，一次拿到该段落的每条分轨，以及去掉人声的伴奏。用于「整首歌先分轨、再按镜头取某一段」的流程。
+**一条音频进来，五条音频出去**：先把整首歌（或任意音轨）用 Demucs `htdemucs` 分离成 bass / drums / others / vocals 四路分轨，再按**统一时间区间**一起裁剪，一次拿到该段落的每条分轨，以及去掉人声的伴奏。用于「整首歌先分轨、再按镜头取某一段」的流程。
+
+音频来源有**三种模式**（`source`），默认 `uploaded_file`：
+
+| `source` | 来源 | 需要连线的输入 |
+|---|---|---|
+| `uploaded_file`（默认） | 直接在节点面板里上传/拖入音频或视频文件 | 不需要连线 |
+| `audio` | 用 `audio` 输入端 | `audio`（AUDIO） |
+| `video` | 用 `video` 输入端，节点自动提取音轨 | `video`（VIDEO） |
+
+节点内置**音频预览面板**：执行一次后节点内直接画出波形，拖动琥珀色手柄即可设置起止点，无需手动输入秒数。
 
 ### 输入
 
-四路音频都是**可选**的，接哪几路就裁哪几路（至少接一路）；未连接的分轨输出等长静音。
-
 | 参数 | 类型 | 默认 | 说明 |
 |---|---|---|---|
-| `start_time` | FLOAT | 0.0 | 区间起点（秒） |
+| `source` | 枚举 | `uploaded_file` | 音频来源：`uploaded_file / audio / video` |
+| `file` | STRING | 空 | 已上传的文件名（面板上的「⬆ 上传音频/视频」自动填写，文件存在 ComfyUI `input` 目录） |
+| `start_time` | FLOAT | 0.0 | 区间起点（秒），拖动进度条左手柄自动写入 |
 | `end_time` | FLOAT | 0.0 | 区间终点（秒）；`0` = 到音频结尾，超出时长自动截断到结尾 |
 | `fade_ms` | FLOAT | 0.0 | 两端淡入淡出（毫秒）；`0` 为原样裁剪，`5~20` 可消除切点爆音 |
-| `bass`（可选） | AUDIO | — | 贝斯分轨 |
-| `drums`（可选） | AUDIO | — | 鼓分轨 |
-| `others`（可选） | AUDIO | — | 其他乐器分轨 |
-| `vocals`（可选） | AUDIO | — | 人声分轨 |
+| `audio`（可选） | AUDIO | — | `source = audio` 时使用 |
+| `video`（可选） | VIDEO | — | `source = video` 时使用，自动提取音轨（只解音频流，不逐帧解码视频） |
+| `device`（可选） | 枚举 | `auto` | 分离设备：`auto / cuda / mps / cpu`。`auto` 依次尝试 CUDA → MPS → CPU |
 
 ### 输出
 
@@ -222,13 +231,29 @@ HEVC/H.265 等浏览器不支持的编码会经 `/jy/video_proxy` 自动转成 H
 | `vocals` | AUDIO | 裁剪后的人声 |
 | `instrumental` | AUDIO | `bass + drums + others` 直接相加，即去掉人声的伴奏 |
 
+### 节点内预览面板
+
+- 面板顶部是**来源行**：左侧标签显示当前模式（`文件` / `音频输入` / `视频输入`），文件模式下显示文件名和「⬆ 上传音频/视频」按钮
+- **上传方式**：点按钮选文件，或直接把音频/视频拖到面板上；上传后文件名自动写入 `file`，波形区域清空等待重新运行。上传内容走 ComfyUI 自带的 `/upload/image` 接口，保存到 `input` 目录，多选同名文件会自动加序号
+- 执行一次后回传整段音频的波形（22050 Hz、1200 个峰值桶）与采样率，面板上以镜像波形绘制；未选中的部分为灰色，选中的区间显示为青→蓝渐变并带顶部高亮条
+- **拖拽交互**：拖左手柄 = 起点，拖右手柄 = 终点，拖选区中段 = 整体平移，点击波形 = 定位播放头，双击 = 选中整段；拖动时实时显示时间气泡，`start_time` / `end_time` 两个数值控件与面板双向同步
+- 三个按钮：`▶ 试听选区`（播放当前区间）、`↻ 循环`（区间内循环）、`⤢ 全程`（重置为整段）
+- 右上角显示输入采样率与本次分离耗时；每次执行会打印分离进度到 ComfyUI 进度条
+- **旧工作流自动清理**：这个节点只有 `audio` / `video` 两个输入口。早期版本存下的工作流里可能残留 `bass / drums / others / vocals` 输入槽，加载时会自动移除
+
 ### 说明
 
-- **采样率 / 声道自动对齐**：以第一路接上的分轨（bass → drums → others → vocals 的顺序）为参考，其余分轨自动线性重采样、单声道升混或降为单声道，保证五路输出时长完全一致
+- **视频只取音频流**：`video` 输入优先通过视频对象的源文件/流直接解音频（不把视频帧解出来），所以长视频也很快；只有拿不到源（例如内存里拼出来的视频）时才回退到 `get_components()`，并按视频的裁剪窗口对齐
+- **模型走本地文件，不联网**：权重放在 `ComfyUI/models/demucs/`，第一次使用时自动准备——先尝试从 torch 缓存复制，没有再下载 `955717e8-8726e21a.th`（84 MB，`dl.fbaipublicfiles.com`）。不会访问 HuggingFace
+- **分离结果按输入缓存**（LRU 保留 1 条）：只改 `start_time / end_time / fade_ms` 重跑时直接命中缓存，秒出结果，不重复推理
+- 节点每次排队都会重新执行（方便面板刷新波形），命中分轨缓存时几乎不耗时
+- 分离在 `44100 Hz` 下进行，输出与 ComfyUI 原生 AUDIO 格式一致（`{"waveform": (B, C, N), "sample_rate": int}`），`waveform` 为 `float32`
 - 伴奏是三条分轨的**直接相加**，不做归一化与限幅——分轨本身相加即还原原始混音，音量关系不会被打乱
-- 输出继承输入的批次维度；`waveform` 一律为 `float32`，格式与 ComfyUI 原生 AUDIO 一致（`{"waveform": (B, C, N), "sample_rate": int}`）
-- 区间无效（反相、整体超出时长）或一路都没接时直接报错，并在控制台打印实际裁剪窗口与参与的分轨
+- 单声道输入会自动升混为双声道后分离，四路输出统一为双声道同长度
+- 文件模式选了文件但文件被删、或模式对应输入没连线时，会给出明确中文报错（排队前就会提示）
+- 区间无效（反相、整体超出时长）直接报错，并打印实际裁剪窗口
 - 淡入淡出在拷贝出的新张量上处理，不会修改输入的音频数据
+- 性能参考（macOS arm64，Apple M 系列）：30 秒音频分离 CPU 约 6.7 s、MPS 约 4.0 s；8 秒音频 CPU 端到端（含裁剪与预览回传）约 3.2 s。只改区间重跑命中缓存时约 0.01 s
 
 ---
 
@@ -246,6 +271,7 @@ ComfyUI/custom_nodes/comfyui-JYMediaProcess/
 │       ├── jy_video_frames.js
 │       ├── jy_load_video.js
 │       ├── jy_image_loader.js
+│       ├── jy_audio_crop.js
 │       └── jy_image_save.js
 ├── README.md
 └── .gitignore
@@ -261,8 +287,12 @@ ComfyUI/custom_nodes/comfyui-JYMediaProcess/
 - `opencv-python`（`JY_LoadVideo` 解码使用）
 - `imageio-ffmpeg` 或系统 `ffmpeg`（`JY_LoadVideoFFmpeg` 解码、音轨抽取与预览转码使用；也可用 `JY_FORCE_FFMPEG_PATH` 指定路径）
 - `psutil`（可选，`JY_LoadVideo` 读取可用内存做帧数保护；未安装时不做内存限制）
+- `demucs==4.1.0`、`julius`、`lameenc`、`sphn`（`JYAudioCrop` 音频分离使用；建议 `pip install --no-deps demucs==4.1.0 julius lameenc sphn`，避免动到 ComfyUI 自带的 torch）
+- 分离权重：首次运行 `JYAudioCrop` 会自动准备到 `ComfyUI/models/demucs/`（`htdemucs.yaml` + `955717e8-8726e21a.th`），无需手动下载
 
 ## 版本记录
 
+- **0.1.4**：`JYAudioCrop` 支持三种音频来源（节点内上传文件 / `audio` 输入 / `video` 输入），面板新增来源行与「⬆ 上传音频/视频」按钮（支持拖拽上传，视频自动提取音轨），节点过矮时自动撑高以便完整显示面板
+- **0.1.3**：`JYAudioCrop` 改为单路音频输入 + 内置 Demucs `htdemucs` 分离（本地权重、不联网、带进度与结果缓存），新增节点内音频波形预览面板（可拖拽设置起止点、试听选区），显示名改为「JY 音频分离裁剪」
 - **0.1.2**：仓库更名为 `comfyui-JYMediaProcess`；README 按本地节点代码重新整理，补齐视频加载 / 视频信息 / 音频裁剪节点说明
 - **0.1.1**：新增视频加载节点与音频区间裁剪节点
